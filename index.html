@@ -887,6 +887,7 @@
                 </div>
 
                 <button type="button" id="btn-save-interaction" class="btn-save-interaction">+ Add Action To List</button>
+                <button type="button" id="btn-cancel-edit-action" class="btn-secondary" style="display:none; margin-top:6px; padding:6px;">✕ Cancel Edit</button>
             </div>
         </div>
 
@@ -1463,7 +1464,13 @@
         const roomEnv = new THREE.RoomEnvironment();
         scene.environment = pmremGenerator.fromScene(roomEnv).texture;
 
-        const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+        // PENCAHAYAAN DITALA (2026-12-03): warna objek dulu jauh lebih cerah drpd color
+        // picker (diukur: maroon #800000 → 190,18,33 pada muka depan kiub) sebab RoomEnvironment
+        // (envMapIntensity 1) + ambient 0.4 + directional 0.8 bertindih. Kini ambient 0 dan
+        // envMapIntensity 0.5 (primitif & model) → muka menghadap kamera ≈ warna dipilih
+        // (#800000 → 131,0,16; #cccccc → 203). Warna LATAR memang tepat sejak dulu (r128
+        // tulis warna clear terus tanpa tone mapping) — jangan tukar ke linear.
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0);
         scene.add(ambientLight);
 
         const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
@@ -1779,6 +1786,7 @@
         const loadedModelsList = [];
         const uploadedAudios = {};
         let selectedModel = null;
+        let editingActionId = null; // id action yg sedang diedit dlm Interaction Panel (lihat beginActionEdit)
         let hoveredModel = null;
         let activeAudioElement = null;
 
@@ -2522,8 +2530,16 @@
             scheduleAutoSave, setSaveStatusText,
             restoreModelFromUrl: (...args) => restoreModelFromUrl(...args),
             restorePrimitiveFromData: (...args) => restorePrimitiveFromData(...args),
-            getMainCamera: () => mainCamera
+            getMainCamera: () => mainCamera,
+            getActiveSceneId: () => activeSceneId
         });
+
+        // Butang "Basic Shapes & Text" (panel kiri). Wiring ni TERCICIR semasa refactor ke
+        // ES modules (c53f160) — butang wujud tapi tiada listener sehingga 2026-12-03.
+        ['box', 'sphere', 'cylinder', 'plane', 'text', 'zone', 'waypoint'].forEach(type => {
+            document.getElementById('btn-add-' + type).addEventListener('click', () => addPrimitive(type));
+        });
+
         const imageInput = document.getElementById('image-input');
         imageInput.addEventListener('change', (event) => {
             const files = event.target.files;
@@ -2646,7 +2662,10 @@
             getPreviewObjectSnapshot: () => previewObjectSnapshot,
             showPopupMessage, showInfoPopupAtPointer, scheduleAutoSave,
             changeSceneDuringInteraction,
-            getTargetObjects
+            getTargetObjects,
+            onEditAction: (act) => beginActionEdit(act),
+            onActionDeleted: (act) => { if (act.id === editingActionId) exitActionEditMode(); },
+            getEditingActionId: () => editingActionId
         });
 
         // Pilih/nyahpilih objek (js/ui/selection.js) — selectObject, deselectObject.
@@ -2671,7 +2690,7 @@
             clearTransformInputs: (...a) => clearTransformInputs(...a),
             updateWatchObjectDropdown: (...a) => updateWatchObjectDropdown(...a),
             updateHierarchyUISelection: (...a) => updateHierarchyUISelection(...a),
-            renderSavedActionsList: (...a) => renderSavedActionsList(...a),
+            renderSavedActionsList: (...a) => { exitActionEditMode(false); renderSavedActionsList(...a); },
             closeAnimModal: (...a) => closeAnimModal(...a)
         });
 
@@ -2794,11 +2813,106 @@
                 selectedModel.userData.interactions = [];
             }
 
-            selectedModel.userData.interactions.push(newActionObj);
+            const editIdx = editingActionId !== null
+                ? selectedModel.userData.interactions.findIndex(a => a.id === editingActionId)
+                : -1;
+            if (editIdx > -1) {
+                newActionObj.id = editingActionId; // kekal id & kedudukan dlm senarai
+                selectedModel.userData.interactions[editIdx] = newActionObj;
+                exitActionEditMode(false);
+                showPopupMessage(`💾 Action Updated!`, 1500);
+            } else {
+                selectedModel.userData.interactions.push(newActionObj);
+                exitActionEditMode(false);
+                showPopupMessage(`➕ Action Added to List!`, 1500);
+            }
             renderSavedActionsList();
             scheduleAutoSave();
-            showPopupMessage(`➕ Action Added to List!`, 1500);
         });
+
+        // ---- EDIT ACTION SEDIA ADA (butang ✎ dlm Action List) ----
+        // Muat config action ke borang Interaction Panel; butang simpan jadi "Update" dan
+        // menggantikan action tu di tempat yg sama (id kekal). Tukar objek dipilih / padam
+        // action tu / Cancel = keluar mod edit.
+        const btnSaveInteraction = document.getElementById('btn-save-interaction');
+        const btnCancelEditAction = document.getElementById('btn-cancel-edit-action');
+
+        function exitActionEditMode(rerender = true) {
+            if (editingActionId === null) return;
+            editingActionId = null;
+            btnSaveInteraction.textContent = '+ Add Action To List';
+            btnCancelEditAction.style.display = 'none';
+            if (rerender) renderSavedActionsList();
+        }
+        btnCancelEditAction.addEventListener('click', () => exitActionEditMode());
+
+        function setSelectValue(el, value) {
+            if (value === undefined || value === null) return;
+            const v = String(value);
+            if (![...el.options].some(o => o.value === v)) {
+                // Nilai lama yg tiada lagi dlm senarai (cth. klip/audio dah dibuang) — kekalkan
+                // supaya Update tak senyap-senyap tukar ke pilihan lain.
+                const opt = document.createElement('option');
+                opt.value = v;
+                opt.textContent = v + ' (missing)';
+                el.appendChild(opt);
+            }
+            el.value = v;
+        }
+
+        function beginActionEdit(act) {
+            if (!selectedModel) return;
+            editingActionId = act.id;
+
+            const selTrigger = document.getElementById('select-trigger');
+            selTrigger.value = act.trigger;
+            selTrigger.dispatchEvent(new Event('change'));
+            if (act.trigger === 'onPlaceInZone') {
+                const watch = (act.watchObjectIds || []).map(String);
+                [...selectWatchObjects.options].forEach(o => { o.selected = watch.includes(o.value); });
+                document.getElementById('select-zone-trigger-mode').value = act.zoneTriggerMode || 'collision';
+            }
+
+            selectAction.value = act.action;
+            selectAction.dispatchEvent(new Event('change')); // papar bekas & isi semula senarai sasaran
+
+            const selfId = String(selectedModel.userData.id);
+            const targets = (act.targetObjectIds || ['self']).map(id => id === 'self' ? selfId : String(id));
+            [...selectTargetObjects.options].forEach(o => { o.selected = targets.includes(o.value); });
+            selectTargetObjects.dispatchEvent(new Event('change')); // segar senarai klip animasi
+
+            if (act.action === 'popInfo') {
+                document.getElementById('input-note-title').value = act.noteTitle || '';
+                document.getElementById('input-note').value = act.note || '';
+            } else if (act.action === 'toggleModelAnim') {
+                setSelectValue(selectAnimClip, act.animClip || '');
+                selectAnimMode.value = act.animMode || 'once';
+                selectAnimDir.value = act.animDir || 'forward';
+                inputAnimStartTime.value = act.animStartTime || 0;
+                inputAnimEndTime.value = act.animEndTime || 0;
+            } else if (act.action === 'stepMove') {
+                inputStepX.value = act.stepX || 0;
+                inputStepY.value = act.stepY || 0;
+                inputStepZ.value = act.stepZ || 0;
+                selectStepMode.value = act.stepMode || 'accumulate';
+                const selStepAnim = document.getElementById('select-step-anim');
+                selStepAnim.value = act.stepAnim || 'instant';
+                selStepAnim.dispatchEvent(new Event('change'));
+                document.getElementById('input-step-duration').value = act.stepDuration || 1;
+            } else if (act.action === 'changeColor') {
+                selectColorMode.value = act.colorMode || (act.colorHex ? 'toggle' : 'random');
+                if (act.colorHex) inputChangeColor.value = act.colorHex;
+            } else if (act.action === 'playSound') {
+                setSelectValue(selectAudioFile, act.audioFile);
+            } else if (act.action === 'changeScene') {
+                setSelectValue(selectTargetScene, act.targetSceneId);
+            }
+
+            btnSaveInteraction.textContent = '💾 Update Action';
+            btnCancelEditAction.style.display = 'block';
+            renderSavedActionsList();
+            document.getElementById('bottom-panel-col-left').scrollIntoView({ block: 'nearest' });
+        }
 
         // IMPORT FAIL 3D
         const gltfLoader = new THREE.GLTFLoader();
@@ -2812,6 +2926,11 @@
 
             Array.from(files).forEach(async (file) => {
                 const ext = file.name.split('.').pop().toLowerCase();
+                // Upload + muat GLB besar boleh ambil masa; kalau pengguna tukar scene/projek
+                // atau masuk Pratonton sebelum siap, JANGAN tambah objek ke scene/projek lain
+                // (atau ke sandbox Pratonton, yg dibuang bila keluar).
+                const uploadProjectId = activeProjectId;
+                const uploadSceneId = activeSceneId;
                 loadingText.style.display = 'block';
                 loadingText.innerText = 'Uploading file...';
 
@@ -2826,6 +2945,12 @@
                 }
 
                 const onLoadSuccess = function (object3D, animations) {
+                    if (activeProjectId !== uploadProjectId || activeSceneId !== uploadSceneId || isPreviewMode) {
+                        console.warn('[Upload] ' + file.name + ' siap selepas scene/projek ditukar atau Pratonton dimasuki — tidak ditambah.');
+                        loadingText.style.display = 'none';
+                        alert(`"${file.name}" finished loading after you switched scene/project or entered Preview, so it was not added. Please upload it again.`);
+                        return;
+                    }
                     const { mixer, animAction } = setupAnimationMixerFor(object3D, animations);
 
                     object3D.userData = {

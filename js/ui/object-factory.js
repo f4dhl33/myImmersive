@@ -12,7 +12,7 @@ export function createObjectFactory({
     deselectObject, selectObject, renderObjectsList,
     recenterOrbitPivot, rebuildWaypointPath, refreshCutterEditVisuals,
     scheduleAutoSave, setSaveStatusText,
-    restoreModelFromUrl, restorePrimitiveFromData, getMainCamera
+    restoreModelFromUrl, restorePrimitiveFromData, getMainCamera, getActiveSceneId
 }) {
     // Objek BAHARU (bukan dimuat semula dari projek): letak di tengah pandangan kamera
     // editor semasa — lihat js/core/spawn-point.js.
@@ -35,7 +35,7 @@ export function createObjectFactory({
         let isText = false;
         let fullUserText = null;
 
-        material = new THREE.MeshStandardMaterial({ color: 0xcccccc, roughness: 0.4, metalness: 0.2, side: THREE.DoubleSide });
+        material = new THREE.MeshStandardMaterial({ color: 0xcccccc, roughness: 0.4, metalness: 0.2, side: THREE.DoubleSide, envMapIntensity: 0.5 }); // lihat nota PENCAHAYAAN DITALA (index.html)
 
         if (type === 'box') {
             geometry = new THREE.BoxGeometry(1, 1, 1);
@@ -152,6 +152,12 @@ export function createObjectFactory({
             // `url` = pengecam yg disimpan (sourceUrl di bawah KEKAL pengecam, bukan signed URL
             // yg luput) — bucket privat, muat lalu signed URL sahaja.
             resolveAssetUrl(url).then((loadUrl) => loader.load(loadUrl, (texture) => {
+                // Upload baharu yg siap selepas scene/projek ditukar (lihat addImagePlane).
+                if (options.isStillValid && !options.isStillValid()) {
+                    texture.dispose();
+                    resolve(null);
+                    return;
+                }
                 texture.encoding = THREE.sRGBEncoding;
 
                 const imgW = texture.image ? texture.image.width : 0;
@@ -214,9 +220,20 @@ export function createObjectFactory({
 
     // Upload gambar BAHARU ke Supabase Storage dahulu, kemudian papar.
     async function addImagePlane(file, options) {
-        const url = await uploadAssetToStorage(getCurrentUser().id, file, getActiveProjectId());
+        // Sama spt upload model (index.html): kalau scene/projek bertukar atau Pratonton
+        // dimasuki sebelum gambar siap, jangan tambah ke tempat yg salah.
+        const projectId = getActiveProjectId();
+        const sceneId = getActiveSceneId ? getActiveSceneId() : null;
+        const isStillValid = () => getActiveProjectId() === projectId
+            && (!getActiveSceneId || getActiveSceneId() === sceneId)
+            && !getIsPreviewMode();
+        const url = await uploadAssetToStorage(getCurrentUser().id, file, projectId);
         const fileExt = (file.name.split('.').pop() || 'png').toLowerCase();
-        return buildImagePlaneMesh(url, '🖼️ ' + file.name, fileExt, options);
+        const mesh = await buildImagePlaneMesh(url, '🖼️ ' + file.name, fileExt, { ...(options || {}), isStillValid });
+        if (!mesh && !isStillValid()) {
+            throw new Error(`"${file.name}" finished loading after you switched scene/project or entered Preview, so it was not added. Please upload it again.`);
+        }
+        return mesh;
     }
 
     // Muat semula gambar SEDIA ADA terus dari URL Storage (tiada upload semula).

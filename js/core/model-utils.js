@@ -9,7 +9,7 @@ export function fixModelMaterialLighting(THREE, root) {
         materials.forEach(mat => {
             if (mat.map) mat.map.encoding = THREE.sRGBEncoding;
             if (mat.emissiveMap) mat.emissiveMap.encoding = THREE.sRGBEncoding;
-            if (mat.envMapIntensity !== undefined) mat.envMapIntensity = 0.8;
+            if (mat.envMapIntensity !== undefined) mat.envMapIntensity = 0.5; // lihat nota PENCAHAYAAN DITALA (index.html)
 
             // Material VFX (api/glow/asap): alpha SANGAT rendah + emissive kuat
             // (contoh diffuse alpha 0.07, emissiveFactor putih penuh) — shader

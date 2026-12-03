@@ -13,7 +13,8 @@ export function createTriggers({
     THREE, container, mainCamera, uploadedAudios, previewCameraMarker, savedActionsList,
     getSelectedModel, getLoadedModelsList, getProjectScenesMeta, getPreviewObjectSnapshot,
     showPopupMessage, showInfoPopupAtPointer, scheduleAutoSave,
-    changeSceneDuringInteraction, getTargetObjects
+    changeSceneDuringInteraction, getTargetObjects,
+    onEditAction, onActionDeleted, getEditingActionId
 }) {
     // TRIGGER LOGIC
     function triggerInteraction(model, eventType, clientX, clientY) {
@@ -207,13 +208,24 @@ export function createTriggers({
                     <span class="trigger-badge ${badgeClass}">${badgeText}</span>
                     <span class="action-item-desc" title="${summary}">${summary}</span>
                 </div>
-                <button class="btn-delete-obj" title="Delete This Action">✕</button>
+                <div class="hierarchy-item-actions">
+                    <button class="btn-rename-obj" title="Edit This Action">✎</button>
+                    <button class="btn-delete-obj" title="Delete This Action">✕</button>
+                </div>
             `;
+            // Action yg sedang diedit dlm borang Interaction Panel → serlah.
+            if (getEditingActionId && getEditingActionId() === act.id) li.classList.add('selected');
+
+            li.querySelector('.btn-rename-obj').addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (onEditAction) onEditAction(act);
+            });
 
             const btnDel = li.querySelector('.btn-delete-obj');
             btnDel.addEventListener('click', (e) => {
                 e.stopPropagation();
                 selectedModel.userData.interactions = selectedModel.userData.interactions.filter(a => a.id !== act.id);
+                if (onActionDeleted) onActionDeleted(act);
                 renderSavedActionsList();
                 scheduleAutoSave();
             });

@@ -216,7 +216,13 @@
         const roomEnv = new THREE.RoomEnvironment();
         scene.environment = pmremGenerator.fromScene(roomEnv).texture;
 
-        const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+        // PENCAHAYAAN DITALA (2026-12-03): warna objek dulu jauh lebih cerah drpd color
+        // picker (diukur: maroon #800000 → 190,18,33 pada muka depan kiub) sebab RoomEnvironment
+        // (envMapIntensity 1) + ambient 0.4 + directional 0.8 bertindih. Kini ambient 0 dan
+        // envMapIntensity 0.5 (primitif & model) → muka menghadap kamera ≈ warna dipilih
+        // (#800000 → 131,0,16; #cccccc → 203). Warna LATAR memang tepat sejak dulu (r128
+        // tulis warna clear terus tanpa tone mapping) — jangan tukar ke linear.
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0);
         scene.add(ambientLight);
 
         const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
@@ -462,7 +468,7 @@
             let geometry, material;
             const type = objData.primType;
 
-            material = new THREE.MeshStandardMaterial({ color: 0xcccccc, roughness: 0.4, metalness: 0.2, side: THREE.DoubleSide });
+            material = new THREE.MeshStandardMaterial({ color: 0xcccccc, roughness: 0.4, metalness: 0.2, side: THREE.DoubleSide, envMapIntensity: 0.5 }); // sama spt object-factory.js
 
             if (type === 'box') {
                 geometry = new THREE.BoxGeometry(1, 1, 1);
