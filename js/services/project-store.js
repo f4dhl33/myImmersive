@@ -11,10 +11,11 @@
 import { setupAnimationMixerFor as setupAnimationMixerForShared } from '../core/model-utils.js';
 import { resolveAssetUrl, resolveAssetUrls } from './asset-url.js';
 import { escapeHtml } from '../core/html-escape.js';
+import { serializePlayZone, applyPlayZoneData } from '../core/play-zone.js';
 
 export function createProjectStore({
     THREE, contentRoot,
-    getScene, getRenderer, getPreviewCameraMarker, getCameraHelper,
+    getScene, getRenderer, getPreviewCameraMarker, getCameraHelper, getPlayZoneMarker,
     getLoadedModelsList, getUploadedAudios,
     getBgColorPicker, getChkArAutoPlace, getShapeTextureLoader, getGltfLoader, getFbxLoader,
     getActiveProjectId, getIsPreviewMode, getIsARSession,
@@ -42,12 +43,23 @@ export function createProjectStore({
                 rotation: [0, 0, 0],
                 interactions: []
             },
+            playZone: null,
             objects: []
         };
     }
 
+    // OBJEK GAGAL DIMUAT (model/gambar — rangkaian, fail besar, URL tamat dll.) TIDAK ada
+    // dlm viewport. Data asalnya disimpan di sini & DITULIS SEMULA setiap kali scene
+    // diserialize, supaya simpanan seterusnya tak memadamnya drpd projek. Kes sebenar
+    // 2026-12-03: kereta Kia (GLB 27 MB) hilang kekal drpd projek Tester — gagal dimuat,
+    // kemudian suntingan lain (hidupkan Play Zone) mencetus autosave tanpa objek tu.
+    // Direset oleh clearViewportObjects() (selepas scene semasa diserialize ke cache).
+    let unloadedObjects = [];
+    function getUnloadedObjects() { return unloadedObjects; }
+
     // Serialize HANYA objek/kamera/latar scene yang SEDANG hidup dalam viewport
-    // (tidak termasuk audio — audio dikongsi sepanjang projek, bukan per-scene).
+    // (tidak termasuk audio — audio dikongsi sepanjang projek, bukan per-scene),
+    // + objek yg gagal dimuat (unloadedObjects — dikekalkan tanpa perubahan).
     function serializeSceneObjectsCameraColor() {
         const previewCameraMarker = getPreviewCameraMarker();
         const objects = getLoadedModelsList().map(m => {
@@ -90,7 +102,12 @@ export function createProjectStore({
                 rotation: [previewCameraMarker.rotation.x, previewCameraMarker.rotation.y, previewCameraMarker.rotation.z],
                 interactions: previewCameraMarker.userData.interactions || []
             },
-            objects: objects
+            playZone: serializePlayZone(getPlayZoneMarker()),
+            objects: objects.concat(
+                unloadedObjects
+                    .filter(u => !objects.some(o => String(o.id) === String(u.id)))
+                    .map(u => JSON.parse(JSON.stringify(u)))
+            )
         };
     }
 
@@ -116,6 +133,7 @@ export function createProjectStore({
                 bgColor: sd.bgColor,
                 arAutoPlace: sd.arAutoPlace || false,
                 camera: sd.camera,
+                playZone: sd.playZone || null,
                 objects: sd.objects
             };
         });
@@ -218,8 +236,11 @@ export function createProjectStore({
                 resolve(loadedRoot);
             };
 
+            let settled = false;
             const onErr = (err) => {
-                console.error('Ralat memuat semula model dari Storage:', err);
+                if (settled) return;
+                settled = true;
+                console.error('Ralat memuat semula model dari Storage:', objData.fileName, err);
                 resolve(null);
             };
 
@@ -230,7 +251,7 @@ export function createProjectStore({
                 } else {
                     getGltfLoader().load(loadUrl, (gltf) => onLoaded(gltf.scene, gltf.animations), undefined, onErr);
                 }
-            });
+            }).catch(onErr); // URL tandatangan gagal → jangan biar muatan scene tergantung
         });
     }
 
@@ -255,6 +276,7 @@ export function createProjectStore({
 
     function clearViewportObjects() {
         sceneLoadGen++;
+        unloadedObjects = [];
         // Mixer animasi dibersihkan dalam deleteObject() (object-factory.js) — satu laluan
         // utk padam tunggal & tukar babak.
         [...getLoadedModelsList()].forEach(m => deleteObject(m));
@@ -286,6 +308,7 @@ export function createProjectStore({
         previewCameraMarker.rotation.set(cam.rotation[0], cam.rotation[1], cam.rotation[2]);
         previewCameraMarker.userData.interactions = cam.interactions || [];
         getCameraHelper().update();
+        applyPlayZoneData(getPlayZoneMarker(), sceneData && sceneData.playZone);
 
         const gen = sceneLoadGen;
         const seenIds = new Set();
@@ -301,13 +324,18 @@ export function createProjectStore({
                 seenIds.add(idKey);
             }
 
-            let obj;
-            if (objData.kind === 'model') {
-                obj = await restoreModelFromUrl(objData);
-            } else if (objData.kind === 'image') {
-                obj = await restoreImageFromUrl(objData);
-            } else {
-                obj = await restorePrimitiveFromData(objData);
+            let obj = null;
+            try {
+                if (objData.kind === 'model') {
+                    obj = await restoreModelFromUrl(objData);
+                } else if (objData.kind === 'image') {
+                    obj = await restoreImageFromUrl(objData);
+                } else {
+                    obj = await restorePrimitiveFromData(objData);
+                }
+            } catch (err) {
+                console.error('Ralat memuat objek:', objData.fileName, err);
+                obj = null;
             }
             // Muatan lain dah bermula sementara kita menunggu: buang objek yg baru siap
             // ni & berhenti (rantaian baharu yg akan isi viewport).
@@ -315,6 +343,15 @@ export function createProjectStore({
                 if (obj) deleteObject(obj);
                 return false;
             }
+            if (!obj) {
+                // Kekalkan data — lihat nota unloadedObjects.
+                unloadedObjects.push(JSON.parse(JSON.stringify(objData)));
+            }
+        }
+        if (unloadedObjects.length) {
+            const names = unloadedObjects.map(o => o.fileName).join(', ');
+            console.warn('[Load] Failed to load (kept in project data):', names);
+            setSaveStatusText(`⚠️ Failed to load: ${names} — kept in project, refresh to retry`);
         }
         recenterOrbitPivot();
         refreshCutterEditVisuals(getIsPreviewMode());
@@ -437,7 +474,7 @@ export function createProjectStore({
             projectScenesMeta = data.scenes.map(s => ({ id: s.id, name: s.name || 'Scene' }));
             setProjectScenesMeta(projectScenesMeta);
             data.scenes.forEach(s => {
-                sceneDataCache[s.id] = { bgColor: s.bgColor, arAutoPlace: !!s.arAutoPlace, camera: s.camera, objects: s.objects || [] };
+                sceneDataCache[s.id] = { bgColor: s.bgColor, arAutoPlace: !!s.arAutoPlace, camera: s.camera, playZone: s.playZone || null, objects: s.objects || [] };
             });
 
             const resolvedActiveSceneId = (data.activeSceneId && projectScenesMeta.some(s => s.id === data.activeSceneId))
@@ -726,6 +763,7 @@ export function createProjectStore({
     return {
         getDefaultSceneData, serializeSceneObjectsCameraColor, serializeSceneForSave, saveCurrentProject,
         setupAnimationMixerFor, restoreModelFromUrl, clearViewportObjects, applySceneDataToViewport,
+        getUnloadedObjects,
         restorePrimitiveFromData, loadProjectIntoEditor, switchToScene, changeSceneDuringInteraction,
         beginPreviewSceneSandbox, endPreviewSceneSandbox,
         addNewScene, renameScene, deleteSceneUI, reorderScene, renderScenesList

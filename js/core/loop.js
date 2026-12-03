@@ -10,6 +10,7 @@ import { appState } from './state.js';
 import { getActiveAnimConfig } from './model-utils.js';
 import { updateStepMoveTweens } from '../interactions/step-move.js';
 import { arDebug } from '../ui/ar-debug-hud.js';
+import { constrainOrbitToPlayZone, updatePlayZoneFader } from './play-zone.js';
 import * as CANNON from 'cannon-es';
 
 export function createLoop({
@@ -33,8 +34,11 @@ export function createLoop({
     triggerInteraction,
     updateCutoutCameraGating, syncPhysicsBodiesWithVisibility, syncEditColliderDebugPositions,
     getAnimModal, getAnimModalTarget, getIsModalScrubbing, getAnimScrubber, getAnimTimeDisplay,
-    getLoadedModelsList
+    getLoadedModelsList,
+    getPlayZoneMarker, getHidePlayZonePref, getPlayZoneFader, getLocomotion
 }) {
+    const _headPos = new THREE.Vector3();
+
     function animate(timestamp, frame) {
         const renderer = getRenderer();
         const controls = getControls();
@@ -42,11 +46,32 @@ export function createLoop({
         const scene = getScene();
         const delta = getClock().getDelta();
         updateStepMoveTweens(delta);
+        // WASD/anak panah (web) & joystick Quest (VR) — js/core/locomotion.js. Sebelum
+        // controls.update() supaya orbit guna titik sasaran yg dah dianjak.
+        if (getLocomotion) getLocomotion().update(delta);
 
         // OrbitControls.update() akan "rampas" balik posisi kamera drpd tracking headset
         // kalau dipanggil semasa sesi VR aktif — skip semasa presenting.
-        if (!renderer.xr.isPresenting) {
+        if (!renderer.xr.isPresenting && !(getLocomotion && getLocomotion().ownsCamera())) {
             controls.update();
+        }
+
+        // PLAY ZONE (js/core/play-zone.js) — wireframe hanya dlm Editing; semasa Pratonton
+        // kamera orbit dikunci dlm kotak, VR pudar gelap bila kepala keluar. AR: tak guna.
+        const playZone = getPlayZoneMarker && getPlayZoneMarker();
+        if (playZone) {
+            const inPreview = getIsPreviewMode();
+            playZone.visible = !inPreview && !getHidePlayZonePref();
+            const zoneActive = inPreview && playZone.userData.enabled && !getIsARSession();
+            const fader = getPlayZoneFader();
+            if (zoneActive && !renderer.xr.isPresenting) {
+                constrainOrbitToPlayZone(playZone, mainCamera, controls);
+            }
+            if (zoneActive && renderer.xr.isPresenting) {
+                updatePlayZoneFader(fader, playZone, mainCamera.getWorldPosition(_headPos));
+            } else if (fader.visible) {
+                fader.visible = false;
+            }
         }
 
         // Senyapkan grid ke kedudukan kamera (snap ke saiz sel) supaya kekal kelihatan

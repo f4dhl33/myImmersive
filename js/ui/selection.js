@@ -14,6 +14,8 @@ export function createSelection({
 
         setSelectedModel(model);
         getTransformControls().attach(model);
+        // Play Zone: hanya Transform relevan — sorok Physics & Interaction (CSS body.pz-selected).
+        document.body.classList.toggle('pz-selected', !!model.userData.isPlayZone);
         document.getElementById('selected-object-name').textContent = model.userData.fileName || model.name;
         document.getElementById('object-editing-fields').classList.remove('panel-disabled');
 
@@ -56,6 +58,7 @@ export function createSelection({
     function deselectObject() {
         setSelectedModel(null);
         getTransformControls().detach();
+        document.body.classList.remove('pz-selected');
         document.getElementById('selected-object-name').textContent = "No Object Selected";
         document.getElementById('object-editing-fields').classList.add('panel-disabled');
         getChkInitialHidden().checked = false;

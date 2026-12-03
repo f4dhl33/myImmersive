@@ -74,10 +74,12 @@ export function createPreviewMode({
             mainCamera.position.copy(previewCameraMarker.position);
             mainCamera.rotation.copy(previewCameraMarker.rotation);
 
-            // Guna pivot yang SAMA macam mod editing (titik tengah bounding-box
-            // semua kandungan) — bukan kira semula berdasarkan kamera pratonton —
-            // supaya putaran dalam Pratonton rasa konsisten dengan editor.
-            recenterOrbitPivot();
+            // Mod FPS (js/core/locomotion.js): kamera mula TEPAT ikut arah Initial Camera
+            // Position (sama spt viewer) — titik orbit betul-betul di depan, jadi
+            // controls.update() di bawah tak memusing kamera ke pusat kandungan.
+            mainCamera.updateMatrixWorld();
+            controls.target.copy(mainCamera.position)
+                .add(mainCamera.getWorldDirection(new THREE.Vector3()).multiplyScalar(0.01));
 
             controls.mouseButtons = {
                 LEFT: THREE.MOUSE.ROTATE,

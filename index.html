@@ -343,6 +343,12 @@
         .scene-drag-item.dragging { opacity: 0.4; cursor: grabbing; }
         .scene-drag-item.drag-over { border-top: 2px solid #007acc; background: #1a3a4a; }
         .hierarchy-item.camera-item { background: #3a2e00; border: 1px solid #ffcc00; color: #ffcc00; }
+        /* Play Zone dipilih: hanya Transform relevan */
+        body.pz-selected #object-editing-fields > .collapsible:not([data-key="transform"]),
+        body.pz-selected #btn-duplicate-object,
+        body.pz-selected #bottom-panel-col-left .section-box,
+        body.pz-selected #bottom-panel-col-right .section-box { display: none !important; }
+        body.pz-selected #bottom-panel-col-left h3::after { content: " — Play Zone: use Move / Rotate / Scale to fit the room. Untick 'On' to turn it off."; font-weight: normal; font-size: 11px; color: #ffb74d; }
         .hierarchy-empty-msg { color: #666; font-style: italic; padding: 5px; }
         .media-title-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; flex: 1 1 auto; min-width: 0; }
         .hierarchy-item-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
@@ -759,6 +765,8 @@
         <div id="bottom-panel-col-left">
             <h3>3. Interaction Panel</h3>
             <div class="section-box">
+                <label for="input-action-name">Action Name (optional):</label>
+                <input type="text" id="input-action-name" maxlength="60" placeholder="Example: Open Door Step 2" title="A short name to recognise this action in the Action List and in '🔀 Enable / Disable Other Actions'.">
                 <label for="select-trigger">Trigger Event:</label>
                 <select id="select-trigger">
                     <option value="onStart">As Soon As Scene Starts (On Start)</option>
@@ -1147,6 +1155,8 @@
         import { createHistory } from './js/core/history.js';
         import { createObjectFactory } from './js/ui/object-factory.js';
         import { findSpawnPoint, placeObjectAtSpawn } from './js/core/spawn-point.js';
+        import { createLocomotion } from './js/core/locomotion.js';
+        import { createPlayZoneMarker, createPlayZoneFader, fitPlayZoneToContent, refreshPlayZoneLook, clampToPlayZone } from './js/core/play-zone.js';
         import { createProjectStore } from './js/services/project-store.js';
         import { createAuthGate } from './js/ui/auth-gate.js';
         import { createXRButton } from './js/core/xr-session.js';
@@ -1290,6 +1300,15 @@
         // (bukan cache rujukan DOM, sebab elemen tu musnah & dibina semula setiap render).
         let hideCameraHelperPref = localStorage.getItem('hideCameraHelperInViewport') === '1';
         cameraHelper.visible = !hideCameraHelperPref;
+
+        // PLAY ZONE per-scene (js/core/play-zone.js) — kotak sempadan kamera, wujud tetap
+        // dlm setiap scene sama spt kamera. Data dimuat/disimpan oleh project-store.js.
+        const playZoneMarker = createPlayZoneMarker(THREE);
+        scene.add(playZoneMarker);
+        let hidePlayZonePref = localStorage.getItem('hidePlayZoneInViewport') === '1';
+        playZoneMarker.visible = !hidePlayZonePref;
+        const playZoneFader = createPlayZoneFader(THREE); // VR: pudar gelap di luar zon
+        mainCamera.add(playZoneFader);
 
         // KAWALAN GIZMO TRANSFORM
         const transformControls = new THREE.TransformControls(mainCamera, renderer.domElement);
@@ -1906,6 +1925,7 @@
         const {
             getDefaultSceneData, serializeSceneObjectsCameraColor, serializeSceneForSave, saveCurrentProject,
             setupAnimationMixerFor, restoreModelFromUrl, clearViewportObjects, applySceneDataToViewport,
+            getUnloadedObjects,
             restorePrimitiveFromData, loadProjectIntoEditor, switchToScene, changeSceneDuringInteraction,
             beginPreviewSceneSandbox, endPreviewSceneSandbox,
             addNewScene, renameScene, deleteSceneUI, reorderScene, renderScenesList
@@ -1915,6 +1935,7 @@
             getRenderer: () => renderer,
             getPreviewCameraMarker: () => previewCameraMarker,
             getCameraHelper: () => cameraHelper,
+            getPlayZoneMarker: () => playZoneMarker,
             getLoadedModelsList: () => loadedModelsList,
             getUploadedAudios: () => uploadedAudios,
             getBgColorPicker: () => bgColorPicker,
@@ -2488,7 +2509,10 @@
                     chk.style.cssText = 'width:auto; margin:0;';
                     const label = document.createElement('span');
                     label.style.cssText = 'flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;';
-                    label.textContent = `${m.userData.fileName} · ${TRIGGER_SHORT[act.trigger] || act.trigger}${act.startDisabled ? ' 🔒' : ''} · ${getActionSummaryText(act, m)}`;
+                    label.textContent = act.name
+                        ? `${act.name} — ${m.userData.fileName} · ${TRIGGER_SHORT[act.trigger] || act.trigger}${act.startDisabled ? ' 🔒' : ''}`
+                        : `${m.userData.fileName} · ${TRIGGER_SHORT[act.trigger] || act.trigger}${act.startDisabled ? ' 🔒' : ''} · ${getActionSummaryText(act, m)}`;
+                    if (act.name) label.style.fontWeight = '600';
                     label.title = label.textContent;
                     li.addEventListener('click', (e) => { if (e.target !== chk) chk.checked = !chk.checked; });
                     li.appendChild(chk);
@@ -2851,6 +2875,7 @@
 
             const newActionObj = {
                 id: Date.now() + Math.random(),
+                name: document.getElementById('input-action-name').value.trim(),
                 trigger: trigger,
                 action: action,
                 note: note,
@@ -2908,6 +2933,7 @@
         const btnCancelEditAction = document.getElementById('btn-cancel-edit-action');
 
         function resetActionFlagCheckboxes() {
+            document.getElementById('input-action-name').value = '';
             document.getElementById('chk-action-start-disabled').checked = false;
             document.getElementById('chk-action-run-once').checked = false;
         }
@@ -2987,6 +3013,7 @@
             }
             document.getElementById('chk-action-start-disabled').checked = !!act.startDisabled;
             document.getElementById('chk-action-run-once').checked = !!act.runOnce;
+            document.getElementById('input-action-name').value = act.name || '';
 
             btnSaveInteraction.textContent = '💾 Update Action';
             btnCancelEditAction.style.display = 'block';
@@ -3152,6 +3179,30 @@
             setHideCameraHelperPref: (v) => { hideCameraHelperPref = v; },
             getIsPreviewMode: () => isPreviewMode,
             getCameraHelper: () => cameraHelper,
+            getPlayZoneMarker: () => playZoneMarker,
+            getHidePlayZonePref: () => hidePlayZonePref,
+            setHidePlayZonePref: (v) => { hidePlayZonePref = v; },
+            getUnloadedObjects: () => getUnloadedObjects(),
+            onTogglePlayZone: (on) => {
+                if (on && !playZoneMarker.userData.hasData) {
+                    // Kali pertama: saiz awal meliputi semua objek + kamera permulaan.
+                    fitPlayZoneToContent(THREE, playZoneMarker, loadedModelsList, previewCameraMarker.position);
+                }
+                playZoneMarker.userData.enabled = on;
+                playZoneMarker.userData.hasData = true;
+                refreshPlayZoneLook(playZoneMarker);
+                if (on) {
+                    const p = previewCameraMarker.position.clone();
+                    if (clampToPlayZone(playZoneMarker, p, 0)) {
+                        showPopupMessage('⚠️ Initial Camera Position is outside the Play Zone — move the camera or resize the zone.', 3500);
+                    } else {
+                        showPopupMessage('🚧 Play Zone ON — select it to move / Scale its box.', 2500);
+                    }
+                    selectObject(playZoneMarker);
+                }
+                renderObjectsList();
+                scheduleAutoSave();
+            },
             getActiveAudioElement: () => activeAudioElement,
             setActiveAudioElement: (v) => { activeAudioElement = v; },
             selectObject: (model) => selectObject(model),
@@ -3242,8 +3293,24 @@
         // Gelung animate() (js/core/loop.js) — teras render, sentuh hampir semua subsistem.
         // Byk getter/setter sebab kebanyakan state yg disentuh diisytiharkan LEWAT — lihat
         // nota dalam loop.js.
+        // LOCOMOTION semasa Pratonton: WASD/anak panah (web), joystick kiri jalan + kanan
+        // pusing 45° (Quest). Play Zone aktif mengehadkan pergerakan.
+        const locomotion = createLocomotion(THREE, {
+            getRenderer: () => renderer,
+            getCamera: () => mainCamera,
+            getControls: () => controls,
+            getRig: () => cameraRig,
+            isEnabled: () => isPreviewMode,
+            isARSession: () => isARSession,
+            getPlayZone: () => (isPreviewMode && playZoneMarker.userData.enabled) ? playZoneMarker : null
+        });
+
         const { animate } = createLoop({
             THREE,
+            getLocomotion: () => locomotion,
+            getPlayZoneMarker: () => playZoneMarker,
+            getHidePlayZonePref: () => hidePlayZonePref,
+            getPlayZoneFader: () => playZoneFader,
             getClock: () => clock,
             getControls: () => controls,
             getRenderer: () => renderer,

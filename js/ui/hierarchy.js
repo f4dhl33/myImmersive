@@ -9,6 +9,8 @@ import { escapeHtml } from '../core/html-escape.js';
 export function createHierarchy({
     getSelectedModel, getPreviewCameraMarker, getLoadedModelsList, getUploadedAudios,
     getHideCameraHelperPref, setHideCameraHelperPref, getIsPreviewMode, getCameraHelper,
+    getPlayZoneMarker, getHidePlayZonePref, setHidePlayZonePref, onTogglePlayZone,
+    getUnloadedObjects,
     getActiveAudioElement, setActiveAudioElement,
     selectObject, deleteObject, scheduleAutoSave, updateAudioDropdown
 }) {
@@ -44,6 +46,53 @@ export function createHierarchy({
         });
 
         tree.appendChild(liCam);
+
+        // PLAY ZONE — kotak sempadan kamera per-scene (lihat js/core/play-zone.js).
+        // "On" = aktif semasa main (disimpan dlm projek); 👁 = sorok wireframe dlm editor sahaja.
+        const pz = getPlayZoneMarker && getPlayZoneMarker();
+        if (pz) {
+            const liPz = document.createElement('li');
+            liPz.className = `hierarchy-item camera-item ${selectedModel === pz ? 'selected' : ''}`;
+            liPz.style.cssText = 'background:#3a2600; border-color:#ff9800; color:#ffb74d;';
+            liPz.dataset.id = pz.userData.id;
+            liPz.innerHTML = `
+                <span>${escapeHtml(pz.userData.fileName)}</span>
+                <span style="display:flex; gap:2px;">
+                    <label class="camera-row-toggle" style="color:#ffb74d;" title="ON = the camera cannot leave this box during Preview / viewer / VR (VR fades to black outside). Not used in AR.">
+                        <input type="checkbox" class="chk-pz-enabled">On
+                    </label>
+                    <label class="camera-row-toggle" style="color:#ffb74d;" title="Hide the Play Zone wireframe in the editor viewport (editing only — doesn't turn the zone off).">
+                        <input type="checkbox" class="chk-pz-hide">🙈
+                    </label>
+                </span>
+            `;
+            liPz.addEventListener('click', (e) => {
+                e.stopPropagation();
+                selectObject(pz);
+            });
+            const chkOn = liPz.querySelector('.chk-pz-enabled');
+            chkOn.checked = !!pz.userData.enabled;
+            chkOn.addEventListener('click', (e) => e.stopPropagation());
+            chkOn.addEventListener('change', () => onTogglePlayZone(chkOn.checked));
+            const chkHide = liPz.querySelector('.chk-pz-hide');
+            chkHide.checked = getHidePlayZonePref();
+            chkHide.addEventListener('click', (e) => e.stopPropagation());
+            chkHide.addEventListener('change', () => {
+                setHidePlayZonePref(chkHide.checked);
+                localStorage.setItem('hidePlayZoneInViewport', chkHide.checked ? '1' : '0');
+            });
+            tree.appendChild(liPz);
+        }
+
+        // Objek yg GAGAL dimuat — tak boleh dipilih, tapi datanya kekal dlm projek.
+        ((getUnloadedObjects && getUnloadedObjects()) || []).forEach(o => {
+            const li = document.createElement('li');
+            li.className = 'hierarchy-item';
+            li.style.cssText = 'opacity:0.75; color:#ff8a80; cursor:default;';
+            li.title = 'This object failed to load (network / large file). It is NOT deleted — its data stays in the project. Refresh the page to retry.';
+            li.innerHTML = `<span class="media-title-text">⚠️ ${escapeHtml(o.fileName || 'Object')} (failed to load)</span>`;
+            tree.appendChild(li);
+        });
 
         if (loadedModelsList.length === 0) return;
 

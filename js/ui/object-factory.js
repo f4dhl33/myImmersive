@@ -269,6 +269,10 @@ export function createObjectFactory({
             alert("The Main Camera cannot be deleted!");
             return;
         }
+        if (model.userData && model.userData.isPlayZone) {
+            alert("The Play Zone cannot be deleted — untick 'On' to turn it off.");
+            return;
+        }
 
         const wasWaypoint = model.userData.primType === 'waypoint';
 
@@ -347,8 +351,8 @@ export function createObjectFactory({
         const selectedModel = getSelectedModel();
         const previewCameraMarker = getPreviewCameraMarker();
         if (isPreviewMode) return;
-        if (!selectedModel || selectedModel === previewCameraMarker) {
-            alert('Please select an object first (the Main Camera cannot be duplicated).');
+        if (!selectedModel || selectedModel === previewCameraMarker || selectedModel.userData.isPlayZone) {
+            alert('Please select an object first (the Main Camera and Play Zone cannot be duplicated).');
             return;
         }
 

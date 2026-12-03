@@ -131,6 +131,8 @@
         import { createPointerGrab } from './js/interactions/pointer-grab.js';
         import { applyStepMove, updateStepMoveTweens } from './js/interactions/step-move.js';
         import { isActionEnabled, markActionRan, applyToggleActions, resetActionStates } from './js/interactions/action-state.js';
+        import { createLocomotion } from './js/core/locomotion.js';
+        import { buildPlayZoneFromData, constrainOrbitToPlayZone, createPlayZoneFader, updatePlayZoneFader } from './js/core/play-zone.js';
         import { createPopups } from './js/ui/popup.js';
         // Bucket aset PRIVAT: semua URL storan ditukar kpd signed URL masa muat. Fail eksport
         // (semua aset data: URI) lalu terus tanpa sentuh SDK Supabase — lihat asset-url.js.
@@ -181,6 +183,13 @@
         cameraRig.name = 'CameraRig';
         cameraRig.add(mainCamera);
         scene.add(cameraRig);
+
+        // PLAY ZONE (js/core/play-zone.js) — kamera dikunci dlm kotak sempadan scene;
+        // VR pudar gelap bila kepala keluar. null = scene tiada zon aktif.
+        let activePlayZone = null;
+        const playZoneFader = createPlayZoneFader(THREE);
+        mainCamera.add(playZoneFader);
+        const _pzHeadPos = new THREE.Vector3();
 
         const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, stencil: true });
         renderer.setSize(container.clientWidth, container.clientHeight);
@@ -713,6 +722,7 @@
                 scene.background = new THREE.Color(sceneObj.bgColor || '#87ceeb');
             }
             sceneCameraData = sceneObj.camera || { position: [0, 2, 6], rotation: [0, 0, 0] };
+            activePlayZone = buildPlayZoneFromData(THREE, sceneObj.playZone);
             arAutoPlace = !!sceneObj.arAutoPlace;
 
             const gen = sceneLoadGen;
@@ -1142,12 +1152,36 @@
         // ---------------------------------------------------------------
         // ANIMATE LOOP
         // ---------------------------------------------------------------
+        // LOCOMOTION: WASD/anak panah (web), joystick kiri jalan + kanan pusing 45° (Quest).
+        const locomotion = createLocomotion(THREE, {
+            getRenderer: () => renderer,
+            getCamera: () => mainCamera,
+            getControls: () => controls,
+            getRig: () => cameraRig,
+            isEnabled: () => true,
+            isARSession: () => isARSession,
+            getPlayZone: () => activePlayZone
+        });
+
         function animate(timestamp, frame) {
             const delta = clock.getDelta();
             updateStepMoveTweens(delta);
+            locomotion.update(delta);
 
-            if (!renderer.xr.isPresenting) {
+            // Mod FPS (locomotion.js) kawal kamera terus — OrbitControls tak dipakai.
+            if (!renderer.xr.isPresenting && !locomotion.ownsCamera()) {
                 controls.update();
+            }
+
+            // PLAY ZONE — tak terpakai dlm AR (dunia sebenar).
+            const pzActive = activePlayZone && !(renderer.xr.isPresenting && isARSession);
+            if (pzActive && !renderer.xr.isPresenting) {
+                constrainOrbitToPlayZone(activePlayZone, mainCamera, controls);
+            }
+            if (pzActive && renderer.xr.isPresenting) {
+                updatePlayZoneFader(playZoneFader, activePlayZone, mainCamera.getWorldPosition(_pzHeadPos));
+            } else if (playZoneFader.visible) {
+                playZoneFader.visible = false;
             }
 
             // ALIRAN ANAK PANAH LALUAN WAYPOINT

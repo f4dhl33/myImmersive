@@ -178,13 +178,15 @@ export function createTriggers({
         if (act.action === 'toggleActions') {
             const verb = { enable: 'Enable', disable: 'Disable', toggle: 'Toggle' }[act.toggleActionsMode] || 'Toggle';
             const ids = act.targetActionIds || [];
-            const owners = [];
+            // Nama action (kalau ada) lebih mudah dikesan; jika tiada, guna nama objek pemilik.
+            const labels = [];
             ids.forEach(id => {
                 const found = findActionById(getLoadedModelsList(), id);
-                const name = found ? found.owner.userData.fileName : '⚠️(deleted action)';
-                if (!owners.includes(name)) owners.push(name);
+                const name = !found ? '⚠️(deleted action)'
+                    : (found.act.name ? `"${found.act.name}"` : found.owner.userData.fileName);
+                if (!labels.includes(name)) labels.push(name);
             });
-            return `🔀 ${verb} ${ids.length} action(s) → ${owners.join(', ') || '-'}`;
+            return `🔀 ${verb} ${ids.length} action(s) → ${labels.join(', ') || '-'}`;
         }
         if (act.action === 'changeScene') {
             const projectScenesMeta = getProjectScenesMeta();
@@ -226,7 +228,7 @@ export function createTriggers({
                     <span class="trigger-badge ${badgeClass}">${badgeText}</span>
                     ${act.startDisabled ? '<span class="trigger-badge" style="background:#6d4c41; color:#fff;" title="Disabled at start — turned on by an Enable / Disable action">🔒 OFF</span>' : ''}
                     ${act.runOnce ? '<span class="trigger-badge" style="background:#555; color:#fff;" title="Runs once only, then disables itself">1×</span>' : ''}
-                    <span class="action-item-desc" title="${summary}">${summary}</span>
+                    <span class="action-item-desc" title="${summary}">${act.name ? `<b>${escapeHtml(act.name)}</b> · ` : ''}${summary}</span>
                 </div>
                 <div class="hierarchy-item-actions">
                     <button class="btn-rename-obj" title="Edit This Action">✎</button>
