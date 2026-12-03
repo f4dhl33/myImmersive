@@ -1041,6 +1041,15 @@
                                 <input type="number" class="axis-z" id="input-trim-nz" min="0" step="0.01" value="0" title="Trim from -Z face (back)">
                                 <input type="number" class="axis-z" id="input-trim-pz" min="0" step="0.01" value="0" title="Trim from +Z face (front)">
                             </div>
+
+                            <div id="collider-parts-section" style="display:none; margin-top:10px;">
+                                <label title="Build the box collider only from the ticked parts of this model instead of the whole model (e.g. just the base or frame, or a hidden collision mesh that came with the file). Nothing ticked = whole model. Hover a row to highlight that part in the viewport; turn on 'Show Colliders' to see the result.">🧩 Collider Parts — build collider from:</label>
+                                <div style="display:flex; gap:6px;">
+                                    <button type="button" id="btn-collider-parts-all" class="btn-secondary" style="margin-bottom:6px;">Whole Model</button>
+                                    <button type="button" id="btn-collider-parts-visible" class="btn-secondary" style="margin-bottom:6px;" title="Tick every part that is currently visible">Tick Visible</button>
+                                </div>
+                                <ul id="collider-parts-list" class="hierarchy-list" style="max-height:160px; overflow-y:auto;"></ul>
+                            </div>
                         </div>
                     </div>
 
@@ -1096,6 +1105,7 @@
         import { createPopups } from './js/ui/popup.js';
         import { createTriggers } from './js/interactions/triggers.js';
         import { createInspector } from './js/ui/inspector.js';
+        import { createColliderPartsPanel } from './js/ui/collider-parts-panel.js';
         import { createHierarchy } from './js/ui/hierarchy.js';
         import { createAnimationModal } from './js/ui/animation-modal.js';
         import { createWaypoint } from './js/interactions/waypoint.js';
@@ -1306,6 +1316,14 @@
             saveCurrentProject: (...a) => saveCurrentProject(...a)
         });
 
+        // Panel "Collider Parts" (js/ui/collider-parts-panel.js): pilih bahagian model GLB
+        // yg membina kotak collider. Disegerakkan bersama syncColliderTrimInputsFromModel.
+        const { syncColliderPartsPanel } = createColliderPartsPanel({
+            THREE, scene,
+            getPreviewCameraMarker: () => previewCameraMarker,
+            scheduleAutoSave
+        });
+
         // Undo/redo (js/core/history.js) — pushGlobalHistory, recordAndApplyTransform.
         // undoStack/redoStack kekal `let` di sini — lihat nota dalam history.js.
         const { pushGlobalHistory, recordAndApplyTransform } = createHistory({
@@ -1487,6 +1505,8 @@
             getProjectScenesMeta: () => projectScenesMeta,
             getActiveSceneId: () => activeSceneId,
             switchToScene: (...a) => switchToScene(...a),
+            beginPreviewSceneSandbox: (...a) => beginPreviewSceneSandbox(...a),
+            endPreviewSceneSandbox: (...a) => endPreviewSceneSandbox(...a),
             setIsMouseGrabbing: (v) => { isMouseGrabbing = v; },
             setVrPendingGrabCandidate: (v) => { vrPendingGrabCandidate = v; },
             clearEditColliderDebug: (...a) => clearEditColliderDebug(...a),
@@ -1844,6 +1864,7 @@
             getDefaultSceneData, serializeSceneObjectsCameraColor, serializeSceneForSave, saveCurrentProject,
             setupAnimationMixerFor, restoreModelFromUrl, clearViewportObjects, applySceneDataToViewport,
             restorePrimitiveFromData, loadProjectIntoEditor, switchToScene, changeSceneDuringInteraction,
+            beginPreviewSceneSandbox, endPreviewSceneSandbox,
             addNewScene, renameScene, deleteSceneUI, reorderScene, renderScenesList
         } = createProjectStore({
             THREE, contentRoot,
@@ -2620,7 +2641,7 @@
             getSelectAction: () => selectAction,
             getInfoPopup: () => infoPopup,
             syncReturnOnReleaseAvailability: (...a) => syncReturnOnReleaseAvailability(...a),
-            syncColliderTrimInputsFromModel: (...a) => syncColliderTrimInputsFromModel(...a),
+            syncColliderTrimInputsFromModel: (m) => { syncColliderTrimInputsFromModel(m); syncColliderPartsPanel(m); },
             syncShapeAppearanceFromModel: (...a) => syncShapeAppearanceFromModel(...a),
             updateTransformInputsFromModel: (...a) => updateTransformInputsFromModel(...a),
             clearTransformInputs: (...a) => clearTransformInputs(...a),

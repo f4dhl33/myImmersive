@@ -15,7 +15,7 @@ export function createPreviewMode({
     getIsPreviewMode, setIsPreviewMode,
     getHoveredModel, setHoveredModel,
     getIsARSession, setIsPlaced, setHitTestSource, setHitTestSourceRequested,
-    getProjectScenesMeta, getActiveSceneId, switchToScene,
+    getProjectScenesMeta, getActiveSceneId, switchToScene, beginPreviewSceneSandbox, endPreviewSceneSandbox,
     setIsMouseGrabbing, setVrPendingGrabCandidate,
     clearEditColliderDebug, buildEditColliderDebug, closeAnimModal, deselectObject,
     buildPhysicsWorldFromScene, teardownPhysicsWorld, fireSceneStartTriggers,
@@ -134,6 +134,10 @@ export function createPreviewMode({
         if (enable) {
             // Scene PERTAMA (paling atas dalam senarai) sentiasa jadi default view bila
             // masuk Pratonton/VR/AR — tak kira scene mana yang terakhir diedit.
+            // Masuk KALI PERTAMA (bukan panggilan semula oleh 'sessionstart' VR/AR): simpan
+            // keadaan editor scene semasa ke cache SEBELUM auto-tukar ke scene pertama,
+            // sebab tukar scene semasa Pratonton tak lagi serialize viewport (keadaan ujian).
+            if (!getPreviewObjectSnapshot()) beginPreviewSceneSandbox();
             const projectScenesMeta = getProjectScenesMeta();
             if (projectScenesMeta.length > 0 && getActiveSceneId() !== projectScenesMeta[0].id) {
                 await switchToScene(projectScenesMeta[0].id);
@@ -198,16 +202,15 @@ export function createPreviewMode({
 
             teardownPhysicsWorld();
 
-            // Pulihkan kedudukan/putaran/saiz semua objek ke keadaan SEBELUM Pratonton
-            // dimasuki — buang sebarang kesan fizik/pick & place/interaksi yang berlaku
-            // semasa sesi ujian tu, supaya layout editor tak berubah secara kekal.
+            // Pulihkan transform serta-merta (elak "kelip" objek di posisi ujian), kemudian
+            // SANDBOX: buang viewport & muat semula scene yg diedit drpd salinan data yg
+            // diambil masa masuk Pratonton. Tiada apa-apa kesan Pratonton boleh tersimpan.
+            // Autosave dijadualkan oleh endPreviewSceneSandbox() SELEPAS muat semula siap.
             restorePreviewObjectSnapshot();
             renderObjectsList();
-
-            // Simpan SEMULA keadaan yang baru dipulihkan — timpa sebarang auto-save "rosak"
-            // (cth: objek terbalik/posisi fizik ujian) yang mungkin sempat tersimpan semasa
-            // Pratonton sebelum gari scheduleAutoSave() di atas wujud/jalan.
-            scheduleAutoSave();
+            endPreviewSceneSandbox().then(reloaded => {
+                if (reloaded && !getIsPreviewMode()) buildEditColliderDebug();
+            });
 
             loadedModelsList.forEach(m => {
                 m.visible = true;

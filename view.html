@@ -356,6 +356,7 @@
                         returnToOriginalOnRelease: objData.returnToOriginalOnRelease || false,
                         bounciness: (typeof objData.bounciness === 'number') ? objData.bounciness : 0.4,
                         colliderTrim: objData.colliderTrim || null,
+                        colliderParts: objData.colliderParts || null,
                         isRotating: false,
                         mixer: mixerInfo.mixer,
                         animAction: mixerInfo.animAction,
@@ -559,7 +560,33 @@
         // ---------------------------------------------------------------
         // PENGURUSAN SCENE (baca sahaja)
         // ---------------------------------------------------------------
+        // Generasi muatan scene (sama spt js/services/project-store.js): tukar scene dua kali
+        // dgn cepat semasa scene masih dimuat → rantaian lama tambah objek berganda.
+        let sceneLoadGen = 0;
+
+        function disposeViewerObject(m) {
+            if (m.userData.mixer) {
+                m.userData.mixer.stopAllAction();
+                m.userData.mixer.uncacheRoot(m);
+            }
+            contentRoot.remove(m);
+            m.traverse((child) => {
+                if (child.isMesh) {
+                    if (child.geometry) child.geometry.dispose();
+                    const materials = Array.isArray(child.material) ? child.material : [child.material];
+                    materials.forEach(mat => {
+                        if (!mat) return;
+                        if (mat.map) mat.map.dispose();
+                        mat.dispose();
+                    });
+                }
+            });
+            const i = loadedModelsList.indexOf(m);
+            if (i > -1) loadedModelsList.splice(i, 1);
+        }
+
         function clearViewportObjects() {
+            sceneLoadGen++;
             // Henti & lepaskan rujukan AnimationMixer ke root model SEBELUM dibuang — tanpa
             // ni, mixer (disimpan dlm userData.mixer) terus pegang rujukan ke root yg dah
             // dibuang dari scene, punca memory leak bila scene ditukar berulang kali.
@@ -684,13 +711,26 @@
             sceneCameraData = sceneObj.camera || { position: [0, 2, 6], rotation: [0, 0, 0] };
             arAutoPlace = !!sceneObj.arAutoPlace;
 
+            const gen = sceneLoadGen;
+            const seenIds = new Set();
             for (const objData of (sceneObj.objects || [])) {
+                // Data lama yg tersimpan berganda (ID sama): papar yg pertama sahaja.
+                const idKey = objData.id != null ? String(objData.id) : null;
+                if (idKey !== null) {
+                    if (seenIds.has(idKey)) continue;
+                    seenIds.add(idKey);
+                }
+                let obj;
                 if (objData.kind === 'model') {
-                    await createModelFromData(objData);
+                    obj = await createModelFromData(objData);
                 } else if (objData.kind === 'image') {
-                    await createImageFromData(objData);
+                    obj = await createImageFromData(objData);
                 } else {
-                    await createPrimitiveFromData(objData);
+                    obj = await createPrimitiveFromData(objData);
+                }
+                if (gen !== sceneLoadGen) {
+                    if (obj) disposeViewerObject(obj);
+                    return false;
                 }
             }
 
@@ -728,7 +768,7 @@
 
             clearViewportObjects();
             activeSceneId = sceneId;
-            await applySceneDataToViewport(sceneObj);
+            return applySceneDataToViewport(sceneObj);
         }
 
         async function changeSceneDuringInteraction(targetSceneId) {

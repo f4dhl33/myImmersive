@@ -76,6 +76,7 @@ export function createProjectStore({
                 returnToOriginalOnRelease: ud.returnToOriginalOnRelease || false,
                 bounciness: (typeof ud.bounciness === 'number') ? ud.bounciness : 0.4,
                 colliderTrim: ud.colliderTrim || null,
+                colliderParts: (Array.isArray(ud.colliderParts) && ud.colliderParts.length) ? ud.colliderParts.slice() : null,
                 customColor: ud.customColor || null,
                 customTextureUrl: ud.customTextureUrl || null
             };
@@ -142,8 +143,14 @@ export function createProjectStore({
     async function saveCurrentProject() {
         const activeProjectId = getActiveProjectId();
         if (!activeProjectId) return;
-        if (getIsPreviewMode()) {
+        if (getIsPreviewMode() || previewSandboxActive) {
             console.warn('[Save] Blocked — refusing to save while Preview/VR/AR mode is active (would persist test-only physics/interaction state).');
+            return;
+        }
+        // Scene sedang dimuat (buka projek / tukar scene / pulih drpd sandbox): viewport
+        // belum lengkap; simpan sekarang = tulis scene separuh siap (objek "hilang").
+        if (getIsRestoringProject()) {
+            console.warn('[Save] Skipped: scene is still loading.');
             return;
         }
         const dataObj = serializeSceneForSave();
@@ -191,6 +198,7 @@ export function createProjectStore({
                     returnToOriginalOnRelease: objData.returnToOriginalOnRelease || false,
                     bounciness: (typeof objData.bounciness === 'number') ? objData.bounciness : 0.4,
                     colliderTrim: objData.colliderTrim || null,
+                    colliderParts: objData.colliderParts || null,
                     isRotating: false,
                     mixer: mixerInfo.mixer,
                     animAction: mixerInfo.animAction,
@@ -226,7 +234,27 @@ export function createProjectStore({
         });
     }
 
+    // Generasi muatan scene: dinaikkan setiap kali viewport dikosongkan. Muatan scene
+    // `await` objek SATU-SATU (GLB/gambar/texture async); kalau muatan lain bermula di
+    // tengah jalan (cth. klik projek 2 kali, tukar scene semasa scene masih dimuat),
+    // rantaian lama terus menambah objek SELEPAS viewport dikosongkan oleh rantaian baharu,
+    // jadi objek berganda dgn ID sama. Kes sebenar 2026-12-02: projek Tester ada drone,
+    // cutter, kucing & p2.gif masing-masing 2 kali; Step Move pada satu salinan gerakkan
+    // salinan LAIN sebab carian sasaran ikut ID pulangkan padanan pertama.
+    let sceneLoadGen = 0;
+
+    // SANDBOX PRATONTON (lihat beginPreviewSceneSandbox / endPreviewSceneSandbox):
+    // salinan dalam (deep copy) SEMUA data scene projek diambil masa masuk Pratonton, dan
+    // viewport dimuat semula drpd salinan tu bila keluar. Apa-apa yg berlaku semasa
+    // Pratonton (fizik, Step Move, sorok/papar, warna, tukar scene...) TIDAK BOLEH
+    // sampai ke data projek. `previewSandboxActive` kekal true dari saat masuk hingga
+    // muat semula selepas keluar SIAP: saveCurrentProject() menolak simpan sepanjang itu.
+    let previewHomeSceneId = null;
+    let previewCacheBackup = null;
+    let previewSandboxActive = false;
+
     function clearViewportObjects() {
+        sceneLoadGen++;
         // Mixer animasi dibersihkan dalam deleteObject() (object-factory.js) — satu laluan
         // utk padam tunggal & tukar babak.
         [...getLoadedModelsList()].forEach(m => deleteObject(m));
@@ -259,17 +287,38 @@ export function createProjectStore({
         previewCameraMarker.userData.interactions = cam.interactions || [];
         getCameraHelper().update();
 
+        const gen = sceneLoadGen;
+        const seenIds = new Set();
         for (const objData of ((sceneData && sceneData.objects) || [])) {
+            // Data yg DAH tersimpan berganda (pepijat di atas): kekalkan yg pertama sahaja.
+            // ID mesti unik: snapshot Pratonton, sasaran action & pemilihan semua ikut ID.
+            const idKey = objData.id != null ? String(objData.id) : null;
+            if (idKey !== null) {
+                if (seenIds.has(idKey)) {
+                    console.warn('Objek berganda (ID sama) dilangkau semasa muat:', objData.fileName, idKey);
+                    continue;
+                }
+                seenIds.add(idKey);
+            }
+
+            let obj;
             if (objData.kind === 'model') {
-                await restoreModelFromUrl(objData);
+                obj = await restoreModelFromUrl(objData);
             } else if (objData.kind === 'image') {
-                await restoreImageFromUrl(objData);
+                obj = await restoreImageFromUrl(objData);
             } else {
-                await restorePrimitiveFromData(objData);
+                obj = await restorePrimitiveFromData(objData);
+            }
+            // Muatan lain dah bermula sementara kita menunggu: buang objek yg baru siap
+            // ni & berhenti (rantaian baharu yg akan isi viewport).
+            if (gen !== sceneLoadGen) {
+                if (obj) deleteObject(obj);
+                return false;
             }
         }
         recenterOrbitPivot();
         refreshCutterEditVisuals(getIsPreviewMode());
+        return true;
     }
 
     // Bina semula primitif (box/sphere/cylinder/plane/zone/waypoint/text) daripada
@@ -340,6 +389,7 @@ export function createProjectStore({
     }
 
     async function loadProjectIntoEditor(projectId) {
+        let myGen = null;
         setIsRestoringProject(true);
         setSaveStatusText('⏳ Loading project...');
 
@@ -348,6 +398,7 @@ export function createProjectStore({
             const data = row ? row.data : null;
 
             clearViewportObjects();
+            myGen = sceneLoadGen;
             const uploadedAudios = getUploadedAudios();
             Object.keys(uploadedAudios).forEach(fn => delete uploadedAudios[fn]);
             updateAudioDropdown();
@@ -366,7 +417,7 @@ export function createProjectStore({
                 sceneDataCache[newId] = getDefaultSceneData();
                 setActiveSceneId(newId);
 
-                await applySceneDataToViewport(sceneDataCache[newId]);
+                if (!(await applySceneDataToViewport(sceneDataCache[newId]))) return;
                 renderScenesList();
                 renderObjectsList();
                 deselectObject();
@@ -394,43 +445,114 @@ export function createProjectStore({
                 : projectScenesMeta[0].id;
             setActiveSceneId(resolvedActiveSceneId);
 
-            await applySceneDataToViewport(sceneDataCache[resolvedActiveSceneId]);
+            if (!(await applySceneDataToViewport(sceneDataCache[resolvedActiveSceneId]))) return;
 
             renderScenesList();
             renderObjectsList();
             deselectObject();
             setSaveStatusText('💾 Project loaded.');
         } finally {
-            setIsRestoringProject(false);
+            // Jangan buka semula autosave kalau muatan LAIN yg lebih baru masih berjalan:
+            // autosave di tengah muatan akan simpan scene separuh siap.
+            if (myGen === null || myGen === sceneLoadGen) setIsRestoringProject(false);
         }
     }
 
-    async function switchToScene(sceneId) {
+    // Pulangkan true kalau scene benar-benar bertukar & siap dimuat (false kalau tiada
+    // perubahan ATAU muatan ni dipintas oleh muatan lain yg lebih baru).
+    async function switchToScene(sceneId, { skipSerialize = false } = {}) {
         const activeSceneId = getActiveSceneId();
         const projectScenesMeta = getProjectScenesMeta();
-        if (sceneId === activeSceneId) return;
-        if (!projectScenesMeta.some(s => s.id === sceneId)) return;
+        if (sceneId === activeSceneId) return false;
+        if (!projectScenesMeta.some(s => s.id === sceneId)) return false;
 
+        let myGen = null, done = false;
         setIsRestoringProject(true);
         try {
             const sceneDataCache = getSceneDataCache();
-            if (activeSceneId) {
+            // Semasa Pratonton, viewport = keadaan UJIAN (objek dah dianjak/jatuh/disorok).
+            // JANGAN tulis ke cache: ia akan jadi data scene sebenar & di-autosave selepas
+            // keluar Pratonton (objek "hilang"/beralih). Scene yg diedit dah disimpan ke
+            // cache oleh beginPreviewSceneSandbox() masa masuk Pratonton.
+            if (activeSceneId && !skipSerialize && !getIsPreviewMode()) {
                 sceneDataCache[activeSceneId] = serializeSceneObjectsCameraColor();
             }
 
             clearViewportObjects();
+            myGen = sceneLoadGen;
             deselectObject();
 
             setActiveSceneId(sceneId);
             const target = sceneDataCache[sceneId] || getDefaultSceneData();
-            await applySceneDataToViewport(target);
+            if (!(await applySceneDataToViewport(target))) return false;
 
             renderScenesList();
             renderObjectsList();
+            done = true;
         } finally {
-            setIsRestoringProject(false);
+            if (myGen === null || myGen === sceneLoadGen) setIsRestoringProject(false);
         }
-        scheduleAutoSave();
+        if (done) scheduleAutoSave();
+        return done;
+    }
+
+    // Dipanggil SEKALI masa masuk Pratonton (sebelum apa-apa tukar scene/simulasi):
+    // simpan keadaan editor scene semasa ke cache & ingat scene tu.
+    function beginPreviewSceneSandbox() {
+        const id = getActiveSceneId();
+        const cache = getSceneDataCache();
+        if (id) cache[id] = serializeSceneObjectsCameraColor();
+        previewHomeSceneId = id;
+        previewCacheBackup = JSON.parse(JSON.stringify(cache));
+        previewSandboxActive = true;
+    }
+
+    // Dipanggil masa keluar Pratonton: pulihkan SEMUA data scene drpd salinan masa masuk,
+    // kosongkan viewport & muat semula scene yg diedit tadi drpd salinan tu, jadi editor
+    // kembali TEPAT ke keadaan sebelum Pratonton.
+    async function endPreviewSceneSandbox() {
+        if (!previewCacheBackup) { previewSandboxActive = false; return false; }
+        const home = previewHomeSceneId;
+        const backup = previewCacheBackup;
+        previewHomeSceneId = null;
+        previewCacheBackup = null;
+
+        // Ganti isi objek cache yg SAMA (index.html & modul lain pegang rujukan ke dia).
+        const cache = getSceneDataCache();
+        Object.keys(cache).forEach(k => delete cache[k]);
+        Object.assign(cache, backup);
+
+        let myGen = null, ok = false;
+        setIsRestoringProject(true);
+        try {
+            clearViewportObjects();
+            myGen = sceneLoadGen;
+            deselectObject();
+            const sceneId = (home && cache[home]) ? home : getActiveSceneId();
+            setActiveSceneId(sceneId);
+            ok = await applySceneDataToViewport(cache[sceneId] || getDefaultSceneData());
+            if (ok) {
+                renderScenesList();
+                renderObjectsList();
+                // Objek yg GAGAL dimuat semula (cth. rangkaian) tiada dlm viewport: jangan
+                // autosave, kalau tidak objek tu terpadam drpd projek.
+                const expected = new Set(((cache[sceneId] && cache[sceneId].objects) || []).map(o => String(o.id))).size;
+                if (getLoadedModelsList().length < expected) {
+                    ok = false;
+                    console.warn('[Sandbox] Some objects failed to reload; autosave skipped to protect project data.');
+                    setSaveStatusText('⚠️ Some objects failed to reload: refresh the page (not saved).');
+                }
+            }
+        } finally {
+            if (myGen === null || myGen === sceneLoadGen) {
+                setIsRestoringProject(false);
+                previewSandboxActive = false;
+            }
+        }
+        // Simpan suntingan editor yg mungkin belum sempat disimpan sebelum Pratonton
+        // (autosave yg tertangguh disekat semasa Pratonton).
+        if (ok) scheduleAutoSave();
+        return ok;
     }
 
     // Tukar scene dicetus oleh tindakan interaksi (onClick/onHover) semasa Pratonton/VR/AR
@@ -442,7 +564,7 @@ export function createProjectStore({
         if (!targetSceneId || targetSceneId === activeSceneId) return;
         if (!getProjectScenesMeta().some(s => s.id === targetSceneId)) return;
 
-        await switchToScene(targetSceneId);
+        if (!(await switchToScene(targetSceneId))) return;
 
         if (getIsPreviewMode()) {
             if (getIsARSession()) {
@@ -605,6 +727,7 @@ export function createProjectStore({
         getDefaultSceneData, serializeSceneObjectsCameraColor, serializeSceneForSave, saveCurrentProject,
         setupAnimationMixerFor, restoreModelFromUrl, clearViewportObjects, applySceneDataToViewport,
         restorePrimitiveFromData, loadProjectIntoEditor, switchToScene, changeSceneDuringInteraction,
+        beginPreviewSceneSandbox, endPreviewSceneSandbox,
         addNewScene, renameScene, deleteSceneUI, reorderScene, renderScenesList
     };
 }

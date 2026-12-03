@@ -302,6 +302,7 @@ export function createObjectFactory({
             returnToOriginalOnRelease: ud.returnToOriginalOnRelease || false,
             bounciness: (typeof ud.bounciness === 'number') ? ud.bounciness : 0.4,
             colliderTrim: ud.colliderTrim ? JSON.parse(JSON.stringify(ud.colliderTrim)) : null,
+            colliderParts: Array.isArray(ud.colliderParts) ? ud.colliderParts.slice() : null,
             customColor: ud.customColor || null,
             customTextureUrl: ud.customTextureUrl || null
         };

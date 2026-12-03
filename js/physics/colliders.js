@@ -8,6 +8,7 @@
 // import apa-apa, jadi colliders.js -> world.js adalah satu hala sahaja.
 import { physicsWorld, getPhysicsMaterialForBounciness } from './world.js';
 import { appState } from '../core/state.js';
+import { getColliderPartNodes } from './collider-parts.js';
 import * as CANNON from 'cannon-es';
 
 // getShowCollidersChecked/getIsPreviewMode MESTI getter (bukan nilai terus) — dua sebab:
@@ -38,7 +39,10 @@ export function createColliders({ THREE, contentRoot, getLoadedModelsList, getSh
     // dia TRUE (jadi tetap dirender) tapi material dia lutsinar/opacity hampir 0 — nampak
     // "tiada" di mata tapi geometri dia tetap wujud dan selalunya lebih luas/rendah
     // daripada model sebenar, buat collider jadi lebih besar daripada yang patut.
-    function computeVisibleWorldBox3(root) {
+    // onlyNodes (Set mesh, pilihan): hanya kira mesh dlm set ni ("Collider Parts"). Mesh
+    // yg DIPILIH secara jelas dikira walaupun tersembunyi/lutsinar: mesh "collision
+    // proxy" tersembunyi dlm fail GLB memang sering jadi pilihan yg betul.
+    function computeVisibleWorldBox3(root, onlyNodes = null) {
         // PENTING: paksa matrixWorld terkini dulu — root mungkin belum pernah
         // di-render/ditambah ke scene (cth: model yang baru siap load), jadi
         // matrixWorld lalai (identity) tak mencerminkan transform sebenar lagi.
@@ -48,9 +52,12 @@ export function createColliders({ THREE, contentRoot, getLoadedModelsList, getSh
         const tmpVec = new THREE.Vector3();
         let hasAny = false;
         (function recurse(node) {
-            if (node.visible === false) return;
-            if (node.isMesh && isMaterialEffectivelyInvisible(node.material)) return;
-            if (node.isSkinnedMesh && node.geometry && node.skeleton) {
+            if (!onlyNodes) {
+                if (node.visible === false) return;
+                if (node.isMesh && isMaterialEffectivelyInvisible(node.material)) return;
+            }
+            const take = !onlyNodes || onlyNodes.has(node);
+            if (take && node.isSkinnedMesh && node.geometry && node.skeleton) {
                 // SkinnedMesh.geometry.boundingBox ialah bentuk "bind pose" STATIK —
                 // tak kira langsung pose/rig semasa (cth: kaki robot terbuka/tertutup),
                 // jadi boleh jadi jauh lebih kecil/nipis daripada bentuk sebenar yang
@@ -84,7 +91,7 @@ export function createColliders({ THREE, contentRoot, getLoadedModelsList, getSh
                     if (!hasAny) { box.copy(tmpBox); hasAny = true; }
                     else box.union(tmpBox);
                 }
-            } else if (node.isMesh && node.geometry) {
+            } else if (take && node.isMesh && node.geometry) {
                 if (!node.geometry.boundingBox) node.geometry.computeBoundingBox();
                 tmpBox.copy(node.geometry.boundingBox).applyMatrix4(node.matrixWorld);
                 if (!hasAny) { box.copy(tmpBox); hasAny = true; }
@@ -112,7 +119,7 @@ export function createColliders({ THREE, contentRoot, getLoadedModelsList, getSh
         // jadi ralat terlepas pandang di sini rosakkan kedudukan objek yang nampak.
         let size, center;
         try {
-            const box = computeVisibleWorldBox3(mesh);
+            const box = computeVisibleWorldBox3(mesh, getColliderPartNodes(mesh));
             size = new THREE.Vector3();
             center = new THREE.Vector3();
             box.getSize(size);
