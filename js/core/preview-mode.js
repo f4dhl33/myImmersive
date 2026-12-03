@@ -4,6 +4,7 @@
 // diisytiharkan LEWAT berbanding titik asal fungsi-fungsi ni dalam index.html.
 import { appState } from './state.js';
 import { resetColorAction } from '../interactions/color-action.js';
+import { cancelStepMove } from '../interactions/step-move.js';
 
 export function createPreviewMode({
     THREE, gridHelper, originCross, cameraRig, editorCameraState,
@@ -42,6 +43,7 @@ export function createPreviewMode({
             m.position.copy(snap.position);
             m.quaternion.copy(snap.quaternion);
             m.scale.copy(snap.scale);
+            cancelStepMove(m); // gerakan lancar yg masih berjalan jangan sambung lepas pulih
             m.userData.stepStateToggle = false;
             m.userData.isRotating = false;
             resetColorAction(m);

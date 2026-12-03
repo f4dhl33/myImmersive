@@ -2,6 +2,8 @@ import * as CANNON from 'cannon-es';
 import { peekAssetUrl } from '../services/asset-url.js';
 import { escapeHtml } from '../core/html-escape.js';
 import { applyColorAction } from './color-action.js';
+import { applyStepMove } from './step-move.js';
+import { prepareAnimTarget, resetModelAnimation } from '../core/model-utils.js';
 
 // Sistem trigger/interaksi (onClick, onHover, onStart, zon) — diekstrak dari index.html.
 // changeSceneDuringInteraction/getTargetObjects dihantar sebagai CALLBACK (bukan import
@@ -27,6 +29,7 @@ export function createTriggers({
             if (config.action === 'toggleModelAnim') {
                 targets.forEach(targetObj => {
                     if (targetObj.userData.mixer && targetObj.userData.animAction) {
+                        prepareAnimTarget(targetObj, config);
                         const action = targetObj.userData.animAction;
                         const state = targetObj.userData.animState;
                         const clipDuration = action.getClip().duration;
@@ -88,22 +91,7 @@ export function createTriggers({
             }
             // 2. STEP MOVE / SHIFT
             else if (config.action === 'stepMove') {
-                targets.forEach(targetObj => {
-                    const stepVec = new THREE.Vector3(config.stepX || 0, config.stepY || 0, config.stepZ || 0);
-                    stepVec.applyQuaternion(targetObj.quaternion);
-
-                    if (config.stepMode === 'toggle') {
-                        if (!targetObj.userData.stepStateToggle) {
-                            targetObj.position.add(stepVec);
-                            targetObj.userData.stepStateToggle = true;
-                        } else {
-                            targetObj.position.sub(stepVec);
-                            targetObj.userData.stepStateToggle = false;
-                        }
-                    } else {
-                        targetObj.position.add(stepVec);
-                    }
-                });
+                applyStepMove(THREE, targets, config);
             }
             // 3. TOGGLE TARGET VISIBILITY
             else if (config.action === 'toggleTargetVisibility') {
@@ -170,8 +158,8 @@ export function createTriggers({
 
     function getActionSummaryText(act, sourceModel) {
         if (act.action === 'popInfo') return `💬 ${act.noteTitle ? act.noteTitle + ': ' : ''}"${act.note || ''}"`;
-        if (act.action === 'toggleModelAnim') return `🎬 Animation (${act.animMode}) → ${resolveTargetNamesText(sourceModel, act.targetObjectIds)}`;
-        if (act.action === 'stepMove') return `🚗 Step Move (${act.stepX}, ${act.stepY}, ${act.stepZ}) → ${resolveTargetNamesText(sourceModel, act.targetObjectIds)}`;
+        if (act.action === 'toggleModelAnim') return `🎬 Animation${act.animClip ? ' "' + act.animClip + '"' : ''} (${act.animMode}) → ${resolveTargetNamesText(sourceModel, act.targetObjectIds)}`;
+        if (act.action === 'stepMove') return `🚗 Step Move (${act.stepX}, ${act.stepY}, ${act.stepZ})${act.stepAnim === 'smooth' ? ` smooth ${act.stepDuration || 1}s` : ''} → ${resolveTargetNamesText(sourceModel, act.targetObjectIds)}`;
         if (act.action === 'toggleTargetVisibility') return `👁️ Toggle Visibility → ${resolveTargetNamesText(sourceModel, act.targetObjectIds)}`;
         if (act.action === 'playSound') return `🎵 Audio: ${act.audioFile}`;
         if (act.action === 'changeColor') {
@@ -247,13 +235,7 @@ export function createTriggers({
         // selang-seli (sekali main, sekali jeda) bukan sentiasa main semula
         // dari permulaan macam sepatutnya bila "scene baru bermula".
         loadedModelsList.forEach(m => {
-            if (m.userData.mixer && m.userData.animAction) {
-                m.userData.animAction.stop();
-                m.userData.animAction.reset();
-                m.userData.animAction.paused = false;
-                m.userData.animState = 'stopped';
-                m.userData.mixer.update(0);
-            }
+            if (m.userData.mixer && m.userData.animAction) resetModelAnimation(m);
         });
 
         loadedModelsList.forEach(m => {

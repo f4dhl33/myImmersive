@@ -7,6 +7,8 @@
 import { physicsWorld } from '../physics/world.js';
 import { AR_GRAB_VELOCITY_BLEND } from '../interactions/grab-ar.js';
 import { appState } from './state.js';
+import { getActiveAnimConfig } from './model-utils.js';
+import { updateStepMoveTweens } from '../interactions/step-move.js';
 import { arDebug } from '../ui/ar-debug-hud.js';
 import * as CANNON from 'cannon-es';
 
@@ -39,6 +41,7 @@ export function createLoop({
         const mainCamera = getMainCamera();
         const scene = getScene();
         const delta = getClock().getDelta();
+        updateStepMoveTweens(delta);
 
         // OrbitControls.update() akan "rampas" balik posisi kamera drpd tracking headset
         // kalau dipanggil semasa sesi VR aktif — skip semasa presenting.
@@ -243,7 +246,7 @@ export function createLoop({
                     if (dir === 'pingpong') {
                         action.timeScale = -1;
                     } else if (m.userData.interactions) {
-                        const act = m.userData.interactions.find(a => a.action === 'toggleModelAnim');
+                        const act = getActiveAnimConfig(m);
                         if (act && act.animMode === 'toggleReverse') {
                             action.paused = true;
                             action.time = endTime;
@@ -261,7 +264,7 @@ export function createLoop({
                     if (dir === 'pingpong') {
                         action.timeScale = 1;
                     } else if (m.userData.interactions) {
-                        const act = m.userData.interactions.find(a => a.action === 'toggleModelAnim');
+                        const act = getActiveAnimConfig(m);
                         if (act && act.animMode === 'toggleReverse') {
                             action.paused = true;
                             action.time = startTime;

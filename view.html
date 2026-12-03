@@ -129,13 +129,15 @@
             createArGrab
         } from './js/interactions/grab-ar.js';
         import { createPointerGrab } from './js/interactions/pointer-grab.js';
+        import { applyStepMove, updateStepMoveTweens } from './js/interactions/step-move.js';
         import { createPopups } from './js/ui/popup.js';
         // Bucket aset PRIVAT: semua URL storan ditukar kpd signed URL masa muat. Fail eksport
         // (semua aset data: URI) lalu terus tanpa sentuh SDK Supabase — lihat asset-url.js.
         import { resolveAssetUrl, resolveAssetUrls, peekAssetUrl } from './js/services/asset-url.js';
         import {
             fixModelMaterialLighting as fixModelMaterialLightingShared,
-            setupAnimationMixerFor as setupAnimationMixerForShared
+            setupAnimationMixerFor as setupAnimationMixerForShared,
+            prepareAnimTarget, resetModelAnimation, getActiveAnimConfig
         } from './js/core/model-utils.js';
 
         // Jambatan ESM -> gaya THREE.XXX sedia ada (sama pattern dgn index.html). view.html
@@ -625,13 +627,7 @@
             // "Mula/Henti Animasi" yang dipasang pada onStart akan selang-seli
             // (sekali main, sekali jeda) bukan sentiasa main semula dari permulaan.
             loadedModelsList.forEach(m => {
-                if (m.userData.mixer && m.userData.animAction) {
-                    m.userData.animAction.stop();
-                    m.userData.animAction.reset();
-                    m.userData.animAction.paused = false;
-                    m.userData.animState = 'stopped';
-                    m.userData.mixer.update(0);
-                }
+                if (m.userData.mixer && m.userData.animAction) resetModelAnimation(m);
             });
 
             loadedModelsList.forEach(m => {
@@ -811,6 +807,7 @@
                 if (config.action === 'toggleModelAnim') {
                     targets.forEach(targetObj => {
                         if (targetObj.userData.mixer && targetObj.userData.animAction) {
+                            prepareAnimTarget(targetObj, config);
                             const action = targetObj.userData.animAction;
                             const state = targetObj.userData.animState;
                             const clipDuration = action.getClip().duration;
@@ -871,22 +868,7 @@
                     });
                 }
                 else if (config.action === 'stepMove') {
-                    targets.forEach(targetObj => {
-                        const stepVec = new THREE.Vector3(config.stepX || 0, config.stepY || 0, config.stepZ || 0);
-                        stepVec.applyQuaternion(targetObj.quaternion);
-
-                        if (config.stepMode === 'toggle') {
-                            if (!targetObj.userData.stepStateToggle) {
-                                targetObj.position.add(stepVec);
-                                targetObj.userData.stepStateToggle = true;
-                            } else {
-                                targetObj.position.sub(stepVec);
-                                targetObj.userData.stepStateToggle = false;
-                            }
-                        } else {
-                            targetObj.position.add(stepVec);
-                        }
-                    });
+                    applyStepMove(THREE, targets, config);
                 }
                 else if (config.action === 'toggleTargetVisibility') {
                     targets.forEach(targetObj => {
@@ -1149,6 +1131,7 @@
         // ---------------------------------------------------------------
         function animate(timestamp, frame) {
             const delta = clock.getDelta();
+            updateStepMoveTweens(delta);
 
             if (!renderer.xr.isPresenting) {
                 controls.update();
@@ -1271,7 +1254,7 @@
                         if (dir === 'pingpong') {
                             action.timeScale = -1;
                         } else if (m.userData.interactions) {
-                            const act = m.userData.interactions.find(a => a.action === 'toggleModelAnim');
+                            const act = getActiveAnimConfig(m);
                             if (act && act.animMode === 'toggleReverse') {
                                 action.paused = true;
                                 action.time = endTime;
@@ -1289,7 +1272,7 @@
                         if (dir === 'pingpong') {
                             action.timeScale = 1;
                         } else if (m.userData.interactions) {
-                            const act = m.userData.interactions.find(a => a.action === 'toggleModelAnim');
+                            const act = getActiveAnimConfig(m);
                             if (act && act.animMode === 'toggleReverse') {
                                 action.paused = true;
                                 action.time = startTime;

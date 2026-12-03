@@ -1,4 +1,5 @@
 // Cipta/padam/duplicate objek (primitif, imej 2D, teks) — diekstrak dari index.html.
+import { findSpawnPoint, placeObjectAtSpawn, faceCameraYaw } from '../core/spawn-point.js';
 // restoreModelFromUrl/restorePrimitiveFromData (model GLB/FBX & primitif projek tersimpan)
 // dihantar sebagai callback — belum/tak diekstrak ke modul berasingan, kekal index.html.
 import { fixModelMaterialLighting as fixModelMaterialLightingShared } from '../core/model-utils.js';
@@ -11,8 +12,22 @@ export function createObjectFactory({
     deselectObject, selectObject, renderObjectsList,
     recenterOrbitPivot, rebuildWaypointPath, refreshCutterEditVisuals,
     scheduleAutoSave, setSaveStatusText,
-    restoreModelFromUrl, restorePrimitiveFromData
+    restoreModelFromUrl, restorePrimitiveFromData, getMainCamera
 }) {
+    // Objek BAHARU (bukan dimuat semula dari projek): letak di tengah pandangan kamera
+    // editor semasa — lihat js/core/spawn-point.js.
+    function spawnInView(mesh, { faceCamera = false, flat = false } = {}) {
+        const camera = getMainCamera && getMainCamera();
+        if (!camera) return;
+        const spawn = findSpawnPoint(THREE, camera, getLoadedModelsList());
+        if (faceCamera) {
+            mesh.position.copy(contentRoot.worldToLocal(spawn.point.clone()));
+            faceCameraYaw(mesh, camera, contentRoot);
+        }
+        placeObjectAtSpawn(THREE, mesh, flat ? { ...spawn, kind: 'floor' } : spawn, contentRoot);
+        if (flat) mesh.position.y += 0.02;
+    }
+
     function addPrimitive(type, options) {
         options = options || {};
         const loadedModelsList = getLoadedModelsList();
@@ -82,6 +97,7 @@ export function createObjectFactory({
             mesh.rotation.x = -Math.PI / 2;
             mesh.position.y = 0.02;
         }
+        if (!options.skipSelect) spawnInView(mesh, { faceCamera: isText, flat: type === 'waypoint' });
 
         mesh.userData = {
             id: options.id || (Date.now() + Math.random()),
@@ -116,10 +132,11 @@ export function createObjectFactory({
 
         if (type === 'waypoint') rebuildWaypointPath();
 
+        // Tiada recenterOrbitPivot() di sini: objek baharu dah di tengah pandangan, dan
+        // pivot "pusat semua objek" akan lompatkan pandangan dlm environment besar.
         if (!options.skipSelect) {
             renderObjectsList();
             selectObject(mesh);
-            recenterOrbitPivot();
         }
 
         scheduleAutoSave();
@@ -150,6 +167,7 @@ export function createObjectFactory({
                 const loadedModelsList = getLoadedModelsList();
                 const offsetCount = loadedModelsList.length;
                 mesh.position.set((offsetCount % 3) - 1, height / 2, (offsetCount % 2) - 0.5);
+                if (!options.skipSelect) spawnInView(mesh, { faceCamera: true });
 
                 mesh.userData = {
                     id: options.id || (Date.now() + Math.random()),
@@ -183,7 +201,6 @@ export function createObjectFactory({
                 if (!options.skipSelect) {
                     renderObjectsList();
                     selectObject(mesh);
-                    recenterOrbitPivot();
                 }
 
                 scheduleAutoSave();

@@ -801,6 +801,9 @@
 
                 <!-- KAWALAN ANIMASI LANJUTAN -->
                 <div id="anim-mode-container" class="display-none">
+                    <label for="select-anim-clip" title="Many models (e.g. from Sketchfab) contain several animations. Pick which one this action plays.">Animation Clip:</label>
+                    <select id="select-anim-clip"></select>
+
                     <button type="button" id="btn-open-anim-modal" class="btn-secondary" style="background:#007acc; font-weight:bold; margin-bottom:10px;">🎬 Open Animation Time Trimmer</button>
 
                     <label for="select-anim-mode">Animation Playback Mode:</label>
@@ -838,6 +841,16 @@
                         <option value="accumulate">Keep Moving Forward (+Step)</option>
                         <option value="toggle">Click 1: Move Forward / Click 2: Return to Original</option>
                     </select>
+
+                    <label for="select-step-anim" style="margin-top: 5px;">Movement Style:</label>
+                    <select id="select-step-anim">
+                        <option value="instant">Instant (Teleport)</option>
+                        <option value="smooth">Smooth (Animate To Position)</option>
+                    </select>
+                    <div id="step-duration-row" style="display:none;">
+                        <label for="input-step-duration" style="margin-top: 5px;">Movement Duration (seconds):</label>
+                        <input type="number" id="input-step-duration" min="0.1" step="0.1" value="1">
+                    </div>
                 </div>
 
                 <!-- KAWALAN TUKAR WARNA (CHANGE MATERIAL COLOR) -->
@@ -1111,6 +1124,7 @@
         import { createWaypoint } from './js/interactions/waypoint.js';
         import { createHistory } from './js/core/history.js';
         import { createObjectFactory } from './js/ui/object-factory.js';
+        import { findSpawnPoint, placeObjectAtSpawn } from './js/core/spawn-point.js';
         import { createProjectStore } from './js/services/project-store.js';
         import { createAuthGate } from './js/ui/auth-gate.js';
         import { createXRButton } from './js/core/xr-session.js';
@@ -2280,6 +2294,7 @@
         const selectAnimDir = document.getElementById('select-anim-dir');
         const inputAnimStartTime = document.getElementById('input-anim-starttime');
         const inputAnimEndTime = document.getElementById('input-anim-endtime');
+        const selectAnimClip = document.getElementById('select-anim-clip');
 
         // ANIMATION MODAL ELEMENTS
         const animModal = document.getElementById('anim-modal');
@@ -2322,7 +2337,7 @@
         // openAnimModal, closeAnimModal.
         const {
             getAnimPreviewTarget, updateTargetSceneDropdown, updateAudioDropdown,
-            updateTargetObjectDropdown, updateWatchObjectDropdown, getTargetObjects,
+            updateTargetObjectDropdown, updateWatchObjectDropdown, getTargetObjects, updateAnimClipDropdown,
             openAnimModal, closeAnimModal
         } = createAnimationModal({
             getSelectAction: () => selectAction,
@@ -2342,7 +2357,8 @@
             getAnimSpeedSelect: () => animSpeedSelect,
             getAnimBtnPlayPause: () => animBtnPlayPause,
             getAnimModalTarget: () => animModalTarget,
-            setAnimModalTarget: (v) => { animModalTarget = v; }
+            setAnimModalTarget: (v) => { animModalTarget = v; },
+            getSelectAnimClip: () => selectAnimClip
         });
 
         audioInput.addEventListener('change', async (event) => {
@@ -2400,6 +2416,7 @@
                 animModeContainer.style.display = 'block';
                 targetObjContainer.style.display = 'block';
                 updateTargetObjectDropdown(true);
+                updateAnimClipDropdown();
             } else if (val === 'stepMove') {
                 stepMoveContainer.style.display = 'block';
                 targetObjContainer.style.display = 'block';
@@ -2420,6 +2437,12 @@
         // -------------------------------------------------------------
         // LOGIK MODAL INSPECTOR & PREVIEW MASA ANIMASI
         // -------------------------------------------------------------
+        document.getElementById('select-step-anim').addEventListener('change', (e) => {
+            document.getElementById('step-duration-row').style.display = e.target.value === 'smooth' ? 'block' : 'none';
+        });
+        selectTargetObjects.addEventListener('change', () => {
+            if (selectAction.value === 'toggleModelAnim') updateAnimClipDropdown();
+        });
         document.getElementById('btn-open-anim-modal').addEventListener('click', openAnimModal);
         document.getElementById('btn-close-anim-modal').addEventListener('click', closeAnimModal);
 
@@ -2498,7 +2521,8 @@
             refreshCutterEditVisuals: (...args) => refreshCutterEditVisuals(...args),
             scheduleAutoSave, setSaveStatusText,
             restoreModelFromUrl: (...args) => restoreModelFromUrl(...args),
-            restorePrimitiveFromData: (...args) => restorePrimitiveFromData(...args)
+            restorePrimitiveFromData: (...args) => restorePrimitiveFromData(...args),
+            getMainCamera: () => mainCamera
         });
         const imageInput = document.getElementById('image-input');
         imageInput.addEventListener('change', (event) => {
@@ -2690,6 +2714,8 @@
             let sX = 0, sY = 0, sZ = 0, sMode = "accumulate";
             let targetSceneId = null;
             let colorHex = null, colorMode = null;
+            let animClip = null;
+            let stepAnim = null, stepDuration = null;
 
             const selectedTargets = Array.from(selectTargetObjects.selectedOptions).map(opt => opt.value);
             const selectedWatchObjects = Array.from(selectWatchObjects.selectedOptions).map(opt => opt.value).filter(v => v !== "");
@@ -2714,6 +2740,7 @@
                 noteTitle = document.getElementById('input-note-title').value;
                 note = document.getElementById('input-note').value;
             } else if (action === 'toggleModelAnim') {
+                animClip = selectAnimClip.value || null;
                 aMode = selectAnimMode.value;
                 aDir = selectAnimDir.value;
                 aStartTime = parseFloat(inputAnimStartTime.value) || 0;
@@ -2723,6 +2750,8 @@
                 sY = parseFloat(inputStepY.value) || 0;
                 sZ = parseFloat(inputStepZ.value) || 0;
                 sMode = selectStepMode.value;
+                stepAnim = document.getElementById('select-step-anim').value;
+                stepDuration = Math.max(0.1, parseFloat(document.getElementById('input-step-duration').value) || 1);
             } else if (action === 'changeColor') {
                 // colorHex null = mod rawak (sama spt action lama sebelum pilihan warna wujud)
                 colorMode = selectColorMode.value;
@@ -2742,6 +2771,7 @@
                 note: note,
                 noteTitle: noteTitle,
                 audioFile: audioFile,
+                animClip: animClip,
                 animMode: aMode,
                 animDir: aDir,
                 animStartTime: aStartTime,
@@ -2750,6 +2780,8 @@
                 stepY: sY,
                 stepZ: sZ,
                 stepMode: sMode,
+                stepAnim: stepAnim,
+                stepDuration: stepDuration,
                 targetSceneId: targetSceneId,
                 colorHex: colorHex,
                 colorMode: colorMode,
@@ -2794,30 +2826,7 @@
                 }
 
                 const onLoadSuccess = function (object3D, animations) {
-                    let mixer = null;
-                    let animAction = null;
-
-                    if (animations && animations.length > 0) {
-                        mixer = new THREE.AnimationMixer(object3D);
-                        animAction = mixer.clipAction(animations[0]);
-
-                        mixer.addEventListener('finished', function(e) {
-                            if (e.action === animAction) {
-                                if (object3D.userData.interactions) {
-                                    const animAct = object3D.userData.interactions.find(a => a.action === 'toggleModelAnim');
-                                    if (animAct && animAct.animMode === 'toggleReverse') {
-                                        if (object3D.userData.animState === 'playing_fwd') {
-                                            object3D.userData.animState = 'atEnd';
-                                        } else if (object3D.userData.animState === 'playing_rev') {
-                                            object3D.userData.animState = 'atStart';
-                                        }
-                                    } else {
-                                        object3D.userData.animState = 'stopped';
-                                    }
-                                }
-                            }
-                        });
-                    }
+                    const { mixer, animAction } = setupAnimationMixerFor(object3D, animations);
 
                     object3D.userData = {
                         id: Date.now() + Math.random(),
@@ -2875,10 +2884,9 @@
                     }
                     console.log('[Upload] ' + file.name + ' final box min=', box.min, 'center=', center, 'scale=', object3D.scale);
 
-                    const offset = loadedModelsList.length * 0.5;
-                    object3D.position.x -= center.x - offset;
-                    object3D.position.z -= center.z;
-                    object3D.position.y -= box.min.y;
+                    // Letak di tengah pandangan kamera semasa (js/core/spawn-point.js),
+                    // bukan dekat asalan — environment besar tak perlu cari objek baharu.
+                    placeObjectAtSpawn(THREE, object3D, findSpawnPoint(THREE, mainCamera, loadedModelsList), contentRoot, box);
 
                     object3D.userData.initialPosition.copy(object3D.position);
                     object3D.userData.initialRotation.copy(object3D.rotation);
@@ -2889,7 +2897,6 @@
 
                     renderObjectsList();
                     selectObject(object3D);
-                    recenterOrbitPivot();
 
                     loadingText.style.display = 'none';
                     scheduleAutoSave();

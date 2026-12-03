@@ -1,12 +1,14 @@
 // Dropdown sasaran (objek/scene/audio/zon) + modal preview/scrub animasi 3D-bina-dalam —
 // diekstrak dari index.html. Semua rujukan DOM/state dihantar sebagai getter (byk
 // diisytiharkan LEWAT dlm index.html) — lihat nota serupa dalam inspector.js/hierarchy.js.
+import { getModelAnimationClips, selectAnimationClip } from '../core/model-utils.js';
+
 export function createAnimationModal({
     getSelectAction, getSelectTargetObjects, getLoadedModelsList, getSelectedModel,
     getSelectTargetScene, getProjectScenesMeta, getActiveSceneId,
     getSelectAudioFile, getUploadedAudios, getSelectWatchObjects, getPreviewCameraMarker,
     getAnimModal, getAnimModalTitle, getAnimScrubber, getAnimSpeedSelect, getAnimBtnPlayPause,
-    getAnimModalTarget, setAnimModalTarget
+    getAnimModalTarget, setAnimModalTarget, getSelectAnimClip
 }) {
     function getAnimPreviewTarget() {
         const selectAction = getSelectAction();
@@ -79,6 +81,43 @@ export function createAnimationModal({
             opt.disabled = true;
             selectTargetObjects.appendChild(opt);
         }
+        // Senarai sasaran berubah → senarai klip mesti ikut (dulu cuma bila action ditukar).
+        if (getSelectAction().value === 'toggleModelAnim') updateAnimClipDropdown();
+    }
+
+    // Dropdown klip animasi utk action "Play Animation": nama klip dari objek sasaran yg
+    // dipilih (gabungan kalau >1 sasaran). Pilihan kosong = klip pertama (gelagat lama).
+    function updateAnimClipDropdown() {
+        const select = getSelectAnimClip();
+        const previous = select.value;
+        select.innerHTML = '';
+        const selectTargetObjects = getSelectTargetObjects();
+        const ids = Array.from(selectTargetObjects.selectedOptions).map(o => o.value).filter(v => v !== '');
+        const models = ids.length
+            ? getLoadedModelsList().filter(o => ids.includes(String(o.userData.id)))
+            : [getSelectedModel()].filter(Boolean);
+        const names = [];
+        models.forEach(m => {
+            let clips = getModelAnimationClips(m);
+            // Sandaran: objek yg mixer-nya dicipta di laluan lain (senarai klip tak direkod)
+            // — sekurang-kurangnya papar klip semasa.
+            if (!clips.length && m.userData.animAction) clips = [m.userData.animAction.getClip()];
+            clips.forEach(c => { if (!names.includes(c.name)) names.push(c.name); });
+        });
+        console.info('[Animation Clip] sasaran:', models.map(m => m.userData.fileName), 'klip:', names);
+
+        const def = document.createElement('option');
+        def.value = '';
+        def.textContent = names.length ? `Default (first clip: ${names[0] || 'unnamed'})` : '-- No animation clips --';
+        select.appendChild(def);
+        names.forEach((name, i) => {
+            if (!name) return;
+            const opt = document.createElement('option');
+            opt.value = name;
+            opt.textContent = `${i + 1}. ${name}`;
+            select.appendChild(opt);
+        });
+        if (names.includes(previous)) select.value = previous;
     }
 
     // ZON SASARAN — dropdown pilih objek "Boleh Diambil" yang dipantau oleh zon ni
@@ -136,6 +175,8 @@ export function createAnimationModal({
             alert("This object has no built-in 3D animation to test.");
             return;
         }
+        // Trimmer kena tunjuk klip yg DIPILIH dlm dropdown, bukan klip pertama.
+        selectAnimationClip(target, getSelectAnimClip().value);
         setAnimModalTarget(target);
         const animModalTarget = target;
 
@@ -166,7 +207,7 @@ export function createAnimationModal({
 
     return {
         getAnimPreviewTarget, updateTargetSceneDropdown, updateAudioDropdown,
-        updateTargetObjectDropdown, updateWatchObjectDropdown, getTargetObjects,
+        updateTargetObjectDropdown, updateWatchObjectDropdown, getTargetObjects, updateAnimClipDropdown,
         openAnimModal, closeAnimModal
     };
 }
