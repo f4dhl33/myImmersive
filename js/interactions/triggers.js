@@ -3,6 +3,7 @@ import { peekAssetUrl } from '../services/asset-url.js';
 import { escapeHtml } from '../core/html-escape.js';
 import { applyColorAction } from './color-action.js';
 import { applyStepMove } from './step-move.js';
+import { isActionEnabled, markActionRan, applyToggleActions, resetActionStates, findActionById } from './action-state.js';
 import { prepareAnimTarget, resetModelAnimation } from '../core/model-utils.js';
 
 // Sistem trigger/interaksi (onClick, onHover, onStart, zon) — diekstrak dari index.html.
@@ -20,10 +21,13 @@ export function createTriggers({
     function triggerInteraction(model, eventType, clientX, clientY) {
         if (!model.userData.interactions || !Array.isArray(model.userData.interactions)) return;
 
-        const matchingActions = model.userData.interactions.filter(act => act.trigger === eventType);
+        const matchingActions = model.userData.interactions.filter(act => act.trigger === eventType && isActionEnabled(act));
         if (matchingActions.length === 0) return;
 
         matchingActions.forEach(config => {
+            // Semak semula: action lebih awal dlm cetusan yg SAMA mungkin baru menyahaktifkannya.
+            if (!isActionEnabled(config)) return;
+            markActionRan(config);
             const targets = getTargetObjects(model, config.targetObjectIds);
 
             // 1. ANIMATION TOGGLE
@@ -128,6 +132,9 @@ export function createTriggers({
             else if (config.action === 'changeScene') {
                 changeSceneDuringInteraction(config.targetSceneId);
             }
+            else if (config.action === 'toggleActions') {
+                applyToggleActions(config, getLoadedModelsList());
+            }
         });
 
         const hasPopInfo = matchingActions.some(a => a.action === 'popInfo');
@@ -168,6 +175,17 @@ export function createTriggers({
             return `🎨 Change Color ${how} → ${resolveTargetNamesText(sourceModel, act.targetObjectIds)}`;
         }
         if (act.action === 'rotateAnim') return `↻ Manual Rotation → ${resolveTargetNamesText(sourceModel, act.targetObjectIds)}`;
+        if (act.action === 'toggleActions') {
+            const verb = { enable: 'Enable', disable: 'Disable', toggle: 'Toggle' }[act.toggleActionsMode] || 'Toggle';
+            const ids = act.targetActionIds || [];
+            const owners = [];
+            ids.forEach(id => {
+                const found = findActionById(getLoadedModelsList(), id);
+                const name = found ? found.owner.userData.fileName : '⚠️(deleted action)';
+                if (!owners.includes(name)) owners.push(name);
+            });
+            return `🔀 ${verb} ${ids.length} action(s) → ${owners.join(', ') || '-'}`;
+        }
         if (act.action === 'changeScene') {
             const projectScenesMeta = getProjectScenesMeta();
             const meta = projectScenesMeta.find(s => s.id === act.targetSceneId);
@@ -206,6 +224,8 @@ export function createTriggers({
             li.innerHTML = `
                 <div style="display:flex; align-items:flex-start; gap:5px; flex:1; min-width:0;">
                     <span class="trigger-badge ${badgeClass}">${badgeText}</span>
+                    ${act.startDisabled ? '<span class="trigger-badge" style="background:#6d4c41; color:#fff;" title="Disabled at start — turned on by an Enable / Disable action">🔒 OFF</span>' : ''}
+                    ${act.runOnce ? '<span class="trigger-badge" style="background:#555; color:#fff;" title="Runs once only, then disables itself">1×</span>' : ''}
                     <span class="action-item-desc" title="${summary}">${summary}</span>
                 </div>
                 <div class="hierarchy-item-actions">
@@ -240,6 +260,8 @@ export function createTriggers({
     // supaya ia tercetus betul-betul "sebaik shj link/QR view diaktifkan".
     function fireSceneStartTriggers() {
         const loadedModelsList = getLoadedModelsList();
+        // Semua action kembali ke keadaan awal (aktif, kecuali "Disabled at start").
+        resetActionStates();
         // Reset status animasi (play/pause/toggleReverse) ke keadaan asal SETIAP
         // kali scene "bermula" (Pratonton dimasuki, AR diletak semula, dll) —
         // kalau tidak, status main/jeda terbawa dari sesi sebelumnya, jadi
@@ -273,7 +295,7 @@ export function createTriggers({
             if (zoneObj.userData.primType !== 'zone' || !zoneObj.userData.interactions) return;
 
             const matches = zoneObj.userData.interactions.filter(act =>
-                act.trigger === 'onPlaceInZone' &&
+                act.trigger === 'onPlaceInZone' && isActionEnabled(act) &&
                 Array.isArray(act.watchObjectIds) &&
                 act.watchObjectIds.some(wid => wid == droppedObject.userData.id)
             );

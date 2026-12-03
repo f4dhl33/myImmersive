@@ -130,6 +130,7 @@
         } from './js/interactions/grab-ar.js';
         import { createPointerGrab } from './js/interactions/pointer-grab.js';
         import { applyStepMove, updateStepMoveTweens } from './js/interactions/step-move.js';
+        import { isActionEnabled, markActionRan, applyToggleActions, resetActionStates } from './js/interactions/action-state.js';
         import { createPopups } from './js/ui/popup.js';
         // Bucket aset PRIVAT: semua URL storan ditukar kpd signed URL masa muat. Fail eksport
         // (semua aset data: URI) lalu terus tanpa sentuh SDK Supabase — lihat asset-url.js.
@@ -627,6 +628,7 @@
         // Cetuskan semua tindakan "onStart" (Sebaik Scene Dimulakan) sekali sahaja setiap
         // kali kandungan scene benar-benar jadi aktif/kelihatan pada pengguna.
         function fireSceneStartTriggers() {
+            resetActionStates(); // semua action kembali ke keadaan awal (lihat action-state.js)
             // Reset status animasi (play/pause/toggleReverse) ke keadaan asal SETIAP
             // kali scene "bermula" (scene dimuat, AR diletak semula, dll) — kalau
             // tidak, status main/jeda terbawa dari sesi sebelumnya, jadi tindakan
@@ -804,10 +806,12 @@
         function triggerInteraction(model, eventType, clientX, clientY) {
             if (!model.userData.interactions || !Array.isArray(model.userData.interactions)) return;
 
-            const matchingActions = model.userData.interactions.filter(act => act.trigger === eventType);
+            const matchingActions = model.userData.interactions.filter(act => act.trigger === eventType && isActionEnabled(act));
             if (matchingActions.length === 0) return;
 
             matchingActions.forEach(config => {
+                if (!isActionEnabled(config)) return; // dinyahaktif oleh action lebih awal dlm cetusan sama
+                markActionRan(config);
                 const targets = getTargetObjects(model, config.targetObjectIds);
 
                 if (config.action === 'toggleModelAnim') {
@@ -905,6 +909,9 @@
                 else if (config.action === 'changeScene') {
                     changeSceneDuringInteraction(config.targetSceneId);
                 }
+                else if (config.action === 'toggleActions') {
+                    applyToggleActions(config, loadedModelsList);
+                }
             });
 
             const hasPopInfo = matchingActions.some(a => a.action === 'popInfo');
@@ -923,7 +930,7 @@
                 if (zoneObj.userData.primType !== 'zone' || !zoneObj.userData.interactions) return;
 
                 const matches = zoneObj.userData.interactions.filter(act =>
-                    act.trigger === 'onPlaceInZone' &&
+                    act.trigger === 'onPlaceInZone' && isActionEnabled(act) &&
                     Array.isArray(act.watchObjectIds) &&
                     act.watchObjectIds.some(wid => wid == droppedObject.userData.id)
                 );

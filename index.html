@@ -790,6 +790,7 @@
                     <option value="changeColor">Change Material Color</option>
                     <option value="rotateAnim">Manual Object Rotation (Simple Spin)</option>
                     <option value="changeScene">🎬 Switch To Another Scene (Change Scene)</option>
+                    <option value="toggleActions">🔀 Enable / Disable Other Actions</option>
                 </select>
 
                 <!-- PILIHAN MULTI-TARGET OBJEK -->
@@ -879,12 +880,32 @@
                     <span class="hint-text">When this object is clicked/hovered, it will "teleport" the user to another scene.</span>
                 </div>
 
+                <div id="toggle-actions-container" class="display-none">
+                    <label for="select-toggle-actions-mode">What to do with the ticked actions:</label>
+                    <select id="select-toggle-actions-mode">
+                        <option value="enable">Enable (turn ON)</option>
+                        <option value="disable">Disable (turn OFF)</option>
+                        <option value="toggle">Toggle (ON ↔ OFF)</option>
+                    </select>
+                    <label title="Every action of every object in this scene. Tick the ones this action should switch on/off.">Actions to affect (objects in this scene):</label>
+                    <ul id="toggle-actions-list" class="hierarchy-list" style="max-height:150px;"></ul>
+                </div>
+
                 <div id="note-input-container">
                     <label for="input-note-title">Message Title:</label>
                     <input type="text" id="input-note-title" placeholder="Example: Main Engine">
                     <label for="input-note">Message / Information Content:</label>
                     <input type="text" id="input-note" placeholder="Example: Main Engine Component v2.0">
                 </div>
+
+                <label class="checkbox-label" title="This action does nothing until another action turns it on with '🔀 Enable / Disable Other Actions'. Resets every time the scene starts.">
+                    <input type="checkbox" id="chk-action-start-disabled">
+                    <span>🔒 Disabled at start</span>
+                </label>
+                <label class="checkbox-label" title="After running once, this action turns itself off (until the scene starts again).">
+                    <input type="checkbox" id="chk-action-run-once">
+                    <span>1× Run once only</span>
+                </label>
 
                 <button type="button" id="btn-save-interaction" class="btn-save-interaction">+ Add Action To List</button>
                 <button type="button" id="btn-cancel-edit-action" class="btn-secondary" style="display:none; margin-top:6px; padding:6px;">✕ Cancel Edit</button>
@@ -2414,6 +2435,7 @@
             targetObjContainer.style.display = 'none';
             sceneSelectContainer.style.display = 'none';
             colorChangeContainer.style.display = 'none';
+            toggleActionsContainer.style.display = 'none';
 
             const val = selectAction.value;
             if (val === 'playSound') {
@@ -2439,8 +2461,44 @@
             } else if (val === 'changeScene') {
                 sceneSelectContainer.style.display = 'block';
                 updateTargetSceneDropdown();
+            } else if (val === 'toggleActions') {
+                toggleActionsContainer.style.display = 'block';
+                renderToggleActionsList([]);
             }
         });
+
+        // Senarai action (semua objek dlm scene) utk action "🔀 Enable / Disable Other Actions".
+        const toggleActionsContainer = document.getElementById('toggle-actions-container');
+        const toggleActionsList = document.getElementById('toggle-actions-list');
+        const TRIGGER_SHORT = { onStart: 'START', onClick: 'CLICK', onHover: 'HOVER', onPlaceInZone: 'ZONE', onUserEnterZone: 'ZONE' };
+        function renderToggleActionsList(checkedIds) {
+            const checked = new Set((checkedIds || []).map(String));
+            toggleActionsList.innerHTML = '';
+            let count = 0;
+            loadedModelsList.forEach(m => {
+                (m.userData.interactions || []).forEach(act => {
+                    if (editingActionId !== null && act.id === editingActionId) return; // bukan diri sendiri
+                    const li = document.createElement('li');
+                    li.className = 'hierarchy-item';
+                    li.style.cssText = 'display:flex; align-items:center; gap:6px; justify-content:flex-start;';
+                    const chk = document.createElement('input');
+                    chk.type = 'checkbox';
+                    chk.value = String(act.id);
+                    chk.checked = checked.has(String(act.id));
+                    chk.style.cssText = 'width:auto; margin:0;';
+                    const label = document.createElement('span');
+                    label.style.cssText = 'flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;';
+                    label.textContent = `${m.userData.fileName} · ${TRIGGER_SHORT[act.trigger] || act.trigger}${act.startDisabled ? ' 🔒' : ''} · ${getActionSummaryText(act, m)}`;
+                    label.title = label.textContent;
+                    li.addEventListener('click', (e) => { if (e.target !== chk) chk.checked = !chk.checked; });
+                    li.appendChild(chk);
+                    li.appendChild(label);
+                    toggleActionsList.appendChild(li);
+                    count++;
+                });
+            });
+            if (count === 0) toggleActionsList.innerHTML = '<li class="hierarchy-empty-msg">No other actions in this scene yet</li>';
+        }
 
         // -------------------------------------------------------------
         // LOGIK MODAL INSPECTOR & PREVIEW MASA ANIMASI
@@ -2735,6 +2793,7 @@
             let colorHex = null, colorMode = null;
             let animClip = null;
             let stepAnim = null, stepDuration = null;
+            let toggleActionsMode = null, targetActionIds = null;
 
             const selectedTargets = Array.from(selectTargetObjects.selectedOptions).map(opt => opt.value);
             const selectedWatchObjects = Array.from(selectWatchObjects.selectedOptions).map(opt => opt.value).filter(v => v !== "");
@@ -2775,6 +2834,13 @@
                 // colorHex null = mod rawak (sama spt action lama sebelum pilihan warna wujud)
                 colorMode = selectColorMode.value;
                 colorHex = colorMode === 'random' ? null : inputChangeColor.value;
+            } else if (action === 'toggleActions') {
+                targetActionIds = [...toggleActionsList.querySelectorAll('input[type=checkbox]:checked')].map(c => c.value);
+                if (targetActionIds.length === 0) {
+                    alert("Please tick at least one action to enable/disable!");
+                    return;
+                }
+                toggleActionsMode = document.getElementById('select-toggle-actions-mode').value;
             } else if (action === 'changeScene') {
                 targetSceneId = selectTargetScene.value;
                 if (!targetSceneId) {
@@ -2804,6 +2870,10 @@
                 targetSceneId: targetSceneId,
                 colorHex: colorHex,
                 colorMode: colorMode,
+                toggleActionsMode: toggleActionsMode,
+                targetActionIds: targetActionIds,
+                startDisabled: document.getElementById('chk-action-start-disabled').checked,
+                runOnce: document.getElementById('chk-action-run-once').checked,
                 targetObjectIds: selectedTargets.length > 0 ? selectedTargets : ['self'],
                 watchObjectIds: trigger === 'onPlaceInZone' ? selectedWatchObjects : [],
                 zoneTriggerMode: trigger === 'onPlaceInZone' ? document.getElementById('select-zone-trigger-mode').value : 'collision'
@@ -2837,7 +2907,12 @@
         const btnSaveInteraction = document.getElementById('btn-save-interaction');
         const btnCancelEditAction = document.getElementById('btn-cancel-edit-action');
 
+        function resetActionFlagCheckboxes() {
+            document.getElementById('chk-action-start-disabled').checked = false;
+            document.getElementById('chk-action-run-once').checked = false;
+        }
         function exitActionEditMode(rerender = true) {
+            resetActionFlagCheckboxes();
             if (editingActionId === null) return;
             editingActionId = null;
             btnSaveInteraction.textContent = '+ Add Action To List';
@@ -2906,7 +2981,12 @@
                 setSelectValue(selectAudioFile, act.audioFile);
             } else if (act.action === 'changeScene') {
                 setSelectValue(selectTargetScene, act.targetSceneId);
+            } else if (act.action === 'toggleActions') {
+                document.getElementById('select-toggle-actions-mode').value = act.toggleActionsMode || 'toggle';
+                renderToggleActionsList(act.targetActionIds || []);
             }
+            document.getElementById('chk-action-start-disabled').checked = !!act.startDisabled;
+            document.getElementById('chk-action-run-once').checked = !!act.runOnce;
 
             btnSaveInteraction.textContent = '💾 Update Action';
             btnCancelEditAction.style.display = 'block';

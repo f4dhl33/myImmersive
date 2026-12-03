@@ -362,10 +362,19 @@ export function createObjectFactory({
         // targetObjectIds dalam interactions kekal menunjuk ke objek LAIN yang disasarkan
         // (contoh: "onClick, hide object X") — objek itu tak berubah, jadi tak perlu diselaraskan.
         // Cuma beri id baharu pada setiap interaction entry itu sendiri.
-        objData.interactions = (objData.interactions || []).map(act => ({
-            ...act,
-            id: Date.now() + Math.random()
-        }));
+        const idMap = new Map();
+        objData.interactions = (objData.interactions || []).map(act => {
+            const newId = Date.now() + Math.random();
+            idMap.set(String(act.id), newId);
+            return { ...act, id: newId };
+        });
+        // "Enable / Disable Actions" yg menyasar action objek INI sendiri → tunjuk ke salinan
+        // baharu (action objek lain kekal spt asal).
+        objData.interactions.forEach(act => {
+            if (Array.isArray(act.targetActionIds)) {
+                act.targetActionIds = act.targetActionIds.map(id => idMap.has(String(id)) ? idMap.get(String(id)) : id);
+            }
+        });
 
         let newMesh = null;
         if (objData.kind === 'model') {
