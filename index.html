@@ -529,7 +529,8 @@
         "imports": {
             "three": "https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.module.js",
             "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/jsm/",
-            "cannon-es": "https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js"
+            "cannon-es": "https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js",
+            "three-mesh-bvh": "https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.5.24/build/index.module.js"
         }
     }
     </script>
@@ -1031,6 +1032,11 @@
                         <span>🧱 Keep Collider Active While Hidden</span>
                     </label>
 
+                    <label class="checkbox-label" title="By default the user's camera cannot pass through objects during Preview / viewer / VR (it stops and slides along the surface). Tick this to let the camera go through this object — e.g. a doorway curtain, foliage, a light beam or decoration.">
+                        <input type="checkbox" id="chk-camera-pass-through">
+                        <span>👻 Camera Can Pass Through</span>
+                    </label>
+
                     <label class="checkbox-label" title="Turns this object into an invisible 'cutting tool'. During Preview/VR/AR, this object renders nothing itself — instead, its silhouette (as seen by the camera) punches a hole through EVERY other object in the scene, by default. Use 'Exclude From Cutout Shapes' on any object that should stay intact instead. Example: a scanner-shaped object cuts a viewing hole through a bag so you can see items inside it. In Editing mode, shown as a magenta wireframe so you can still select/move it.">
                         <input type="checkbox" id="chk-is-cutter">
                         <span>✂️ Invisible Occluder (Cutout Tool)</span>
@@ -1156,6 +1162,7 @@
         import { createObjectFactory } from './js/ui/object-factory.js';
         import { findSpawnPoint, placeObjectAtSpawn } from './js/core/spawn-point.js';
         import { createLocomotion } from './js/core/locomotion.js';
+        import { MeshBVH } from 'three-mesh-bvh'; // pecutan sinar perlanggaran kamera
         import { createPlayZoneMarker, createPlayZoneFader, fitPlayZoneToContent, refreshPlayZoneLook, clampToPlayZone } from './js/core/play-zone.js';
         import { createProjectStore } from './js/services/project-store.js';
         import { createAuthGate } from './js/ui/auth-gate.js';
@@ -1654,6 +1661,13 @@
             if (selectedModel && selectedModel !== previewCameraMarker) {
                 selectedModel.userData.initialVisibility = !this.checked;
                 renderObjectsList();
+                scheduleAutoSave();
+            }
+        });
+
+        document.getElementById('chk-camera-pass-through').addEventListener('change', function() {
+            if (selectedModel && selectedModel !== previewCameraMarker && !selectedModel.userData.isPlayZone) {
+                selectedModel.userData.cameraPassThrough = this.checked;
                 scheduleAutoSave();
             }
         });
@@ -3302,7 +3316,9 @@
             getRig: () => cameraRig,
             isEnabled: () => isPreviewMode,
             isARSession: () => isARSession,
-            getPlayZone: () => (isPreviewMode && playZoneMarker.userData.enabled) ? playZoneMarker : null
+            getPlayZone: () => (isPreviewMode && playZoneMarker.userData.enabled) ? playZoneMarker : null,
+            getCollidables: () => loadedModelsList,
+            MeshBVH
         });
 
         const { animate } = createLoop({

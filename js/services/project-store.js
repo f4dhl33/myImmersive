@@ -80,6 +80,7 @@ export function createProjectStore({
                 initialScale: ud.initialScale.toArray(),
                 initialVisibility: ud.initialVisibility,
                 colliderActiveWhenHidden: ud.colliderActiveWhenHidden || false,
+                cameraPassThrough: ud.cameraPassThrough || false,
                 isCutter: ud.isCutter || false,
                 excludeFromCutout: ud.excludeFromCutout || false,
                 interactions: ud.interactions || [],
@@ -208,6 +209,7 @@ export function createProjectStore({
                     initialScale: new THREE.Vector3().fromArray(objData.initialScale),
                     initialVisibility: objData.initialVisibility,
                     colliderActiveWhenHidden: objData.colliderActiveWhenHidden || false,
+                    cameraPassThrough: objData.cameraPassThrough || false,
                     isCutter: objData.isCutter || false,
                     excludeFromCutout: objData.excludeFromCutout || false,
                     interactions: objData.interactions || [],
@@ -389,6 +391,7 @@ export function createProjectStore({
             mesh.userData.initialScale.fromArray(objData.initialScale);
             mesh.userData.initialVisibility = objData.initialVisibility;
             mesh.userData.colliderActiveWhenHidden = objData.colliderActiveWhenHidden || false;
+            mesh.userData.cameraPassThrough = objData.cameraPassThrough || false;
             mesh.userData.isCutter = objData.isCutter || false;
             mesh.userData.excludeFromCutout = objData.excludeFromCutout || false;
             mesh.userData.interactions = objData.interactions || [];

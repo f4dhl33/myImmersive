@@ -80,7 +80,8 @@
         "imports": {
             "three": "https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.module.js",
             "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/jsm/",
-            "cannon-es": "https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js"
+            "cannon-es": "https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js",
+            "three-mesh-bvh": "https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.5.24/build/index.module.js"
         }
     }
     </script>
@@ -132,6 +133,7 @@
         import { applyStepMove, updateStepMoveTweens } from './js/interactions/step-move.js';
         import { isActionEnabled, markActionRan, applyToggleActions, resetActionStates } from './js/interactions/action-state.js';
         import { createLocomotion } from './js/core/locomotion.js';
+        import { MeshBVH } from 'three-mesh-bvh'; // pecutan sinar perlanggaran kamera
         import { buildPlayZoneFromData, constrainOrbitToPlayZone, createPlayZoneFader, updatePlayZoneFader } from './js/core/play-zone.js';
         import { createPopups } from './js/ui/popup.js';
         // Bucket aset PRIVAT: semua URL storan ditukar kpd signed URL masa muat. Fail eksport
@@ -360,6 +362,7 @@
                         interactions: objData.interactions || [],
                         initialVisibility: objData.initialVisibility,
                         colliderActiveWhenHidden: objData.colliderActiveWhenHidden || false,
+                cameraPassThrough: objData.cameraPassThrough || false,
                         isCutter: objData.isCutter || false,
                         excludeFromCutout: objData.excludeFromCutout || false,
                         // "Kedudukan asal" untuk Return-to-Original-on-Release MESTI guna
@@ -429,6 +432,7 @@
                         interactions: objData.interactions || [],
                         initialVisibility: objData.initialVisibility,
                         colliderActiveWhenHidden: objData.colliderActiveWhenHidden || false,
+                cameraPassThrough: objData.cameraPassThrough || false,
                         isCutter: objData.isCutter || false,
                         excludeFromCutout: objData.excludeFromCutout || false,
                         initialPosition: new THREE.Vector3().fromArray(objData.position),
@@ -531,6 +535,7 @@
                 interactions: objData.interactions || [],
                 initialVisibility: objData.initialVisibility,
                 colliderActiveWhenHidden: objData.colliderActiveWhenHidden || false,
+                cameraPassThrough: objData.cameraPassThrough || false,
                 isCutter: objData.isCutter || false,
                 excludeFromCutout: objData.excludeFromCutout || false,
                 initialPosition: new THREE.Vector3().fromArray(objData.position),
@@ -1160,7 +1165,9 @@
             getRig: () => cameraRig,
             isEnabled: () => true,
             isARSession: () => isARSession,
-            getPlayZone: () => activePlayZone
+            getPlayZone: () => activePlayZone,
+            getCollidables: () => loadedModelsList,
+            MeshBVH
         });
 
         function animate(timestamp, frame) {

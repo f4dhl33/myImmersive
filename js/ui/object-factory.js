@@ -250,6 +250,7 @@ export function createObjectFactory({
                 mesh.userData.initialScale.fromArray(objData.initialScale);
                 mesh.userData.initialVisibility = objData.initialVisibility;
                 mesh.userData.colliderActiveWhenHidden = objData.colliderActiveWhenHidden || false;
+                mesh.userData.cameraPassThrough = objData.cameraPassThrough || false;
                 mesh.userData.isCutter = objData.isCutter || false;
                 mesh.userData.excludeFromCutout = objData.excludeFromCutout || false;
                 mesh.userData.interactions = objData.interactions || [];
@@ -332,6 +333,7 @@ export function createObjectFactory({
             scale: m.scale.toArray(),
             initialVisibility: ud.initialVisibility,
             colliderActiveWhenHidden: ud.colliderActiveWhenHidden || false,
+            cameraPassThrough: ud.cameraPassThrough || false,
             isCutter: ud.isCutter || false,
             excludeFromCutout: ud.excludeFromCutout || false,
             interactions: JSON.parse(JSON.stringify(ud.interactions || [])),

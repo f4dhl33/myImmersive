@@ -21,6 +21,7 @@ export function createSelection({
 
         getChkInitialHidden().checked = (model.userData.initialVisibility === false);
         getChkColliderActiveWhenHidden().checked = !!model.userData.colliderActiveWhenHidden;
+        document.getElementById('chk-camera-pass-through').checked = !!model.userData.cameraPassThrough;
         getChkIsCutter().checked = !!model.userData.isCutter;
         getChkExcludeFromCutout().checked = !!model.userData.excludeFromCutout;
         getChkGrabbable().checked = !!model.userData.isGrabbable;
@@ -63,6 +64,7 @@ export function createSelection({
         document.getElementById('object-editing-fields').classList.add('panel-disabled');
         getChkInitialHidden().checked = false;
         getChkColliderActiveWhenHidden().checked = false;
+        document.getElementById('chk-camera-pass-through').checked = false;
         getChkIsCutter().checked = false;
         getChkExcludeFromCutout().checked = false;
         getChkGrabbable().checked = false;

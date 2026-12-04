@@ -49,6 +49,46 @@ export function createPointerGrab({
     const mouseGrabPlane = new THREE.Plane();
     const mouseGrabPlaneNormal = new THREE.Vector3();
 
+    // KEDALAMAN (tarik/tolak) semasa genggam tetikus: tahan F + gerak tetikus ATAS = tolak
+    // objek menjauhi pengguna, BAWAH = tarik mendekati. Tetikus cuma 2D, jadi tanpa ni objek
+    // terkunci pada satah yg menghadap kamera (lihat startMouseGrab). Objek bergerak
+    // sepanjang garis kamera→objek (kekal di bawah kursor); satah genggaman dianjak ke
+    // kedalaman baharu supaya seret biasa selepas lepas F diteruskan di situ.
+    const DEPTH_SENS = 0.006;      // per piksel — berkadar dgn jarak (jauh = laju)
+    const DEPTH_MIN = 0.5, DEPTH_MAX = 200;
+    let depthKeyHeld = false;
+    let depthModeUsed = false;     // F dipakai sejak gerakan satah terakhir → kira semula offset
+    let lastMoveY = null;
+    const grabOffset = new THREE.Vector3(); // proksi − titik kursor pada satah (elak lompat lepas F)
+    const _camPos = new THREE.Vector3();
+    const _toProxy = new THREE.Vector3();
+    const isTypingTarget = () => {
+        const el = document.activeElement;
+        return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+    };
+    window.addEventListener('keydown', (e) => {
+        if (e.code !== 'KeyF' || e.ctrlKey || e.metaKey || e.altKey || isTypingTarget()) return;
+        if (!getIsPreviewMode() || getRenderer().xr.isPresenting) return;
+        depthKeyHeld = true;
+        if (getIsMouseGrabbing()) e.preventDefault();
+    });
+    window.addEventListener('keyup', (e) => { if (e.code === 'KeyF') depthKeyHeld = false; });
+    window.addEventListener('blur', () => { depthKeyHeld = false; });
+
+    function pushPullGrab(dy) {
+        const mainCamera = getMainCamera();
+        mainCamera.getWorldPosition(_camPos);
+        _toProxy.copy(mouseGrabProxy.position).sub(_camPos);
+        const dist = _toProxy.length();
+        if (dist < 1e-6) return;
+        // dy < 0 = tetikus naik = tolak jauh.
+        const next = THREE.MathUtils.clamp(dist * Math.exp(-dy * DEPTH_SENS), DEPTH_MIN, DEPTH_MAX);
+        mouseGrabProxy.position.copy(_camPos).addScaledVector(_toProxy, next / dist);
+        mainCamera.getWorldDirection(mouseGrabPlaneNormal);
+        mouseGrabPlane.setFromNormalAndCoplanarPoint(mouseGrabPlaneNormal, mouseGrabProxy.position);
+        depthModeUsed = true;
+    }
+
     function startMouseGrab(hitModel, grabPoint) {
         const mainCamera = getMainCamera();
         const controls = getControls();
@@ -78,6 +118,9 @@ export function createPointerGrab({
         mouseGrabPlane.setFromNormalAndCoplanarPoint(mouseGrabPlaneNormal, grabPoint);
         mouseGrabProxy.position.copy(grabPoint);
         mouseGrabProxy.quaternion.identity();
+        grabOffset.set(0, 0, 0);
+        depthModeUsed = false;
+        lastMoveY = null;
 
         const objWorldPosStart = new THREE.Vector3();
         const objWorldQuatStart = new THREE.Quaternion();
@@ -587,9 +630,18 @@ export function createPointerGrab({
             // lerp (bukan copy terus) — redam bunyi/lonjakan kecil pada sudut condong satah
             // yang buat titik persilangan melompat walaupun gerakan mouse kecil sahaja.
             if (getIsMouseGrabbing() && appState.grabbedObject) {
+                const dy = lastMoveY === null ? 0 : event.clientY - lastMoveY;
+                lastMoveY = event.clientY;
+                if (depthKeyHeld) { // F ditahan: atas/bawah = tolak/tarik
+                    if (dy) pushPullGrab(dy);
+                    return;
+                }
                 const target = new THREE.Vector3();
                 if (raycaster.ray.intersectPlane(mouseGrabPlane, target)) {
-                    mouseGrabProxy.position.lerp(target, 0.6);
+                    // Lepas guna F, kursor dah beralih tegak sedangkan objek kekal — simpan
+                    // offset supaya objek tak melompat ke kursor.
+                    if (depthModeUsed) { grabOffset.copy(mouseGrabProxy.position).sub(target); depthModeUsed = false; }
+                    mouseGrabProxy.position.lerp(target.add(grabOffset), 0.6);
                 }
                 return;
             }
