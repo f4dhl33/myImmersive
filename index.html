@@ -800,7 +800,11 @@
                     <option value="rotateAnim">Manual Object Rotation (Simple Spin)</option>
                     <option value="changeScene">🎬 Switch To Another Scene (Change Scene)</option>
                     <option value="toggleActions">🔀 Enable / Disable Other Actions</option>
+                    <option value="undoLastTrigger">↩️ Undo Last Trigger (restore setup before it)</option>
+                    <option value="resetScene">🔄 Reset Current Scene</option>
+                    <option value="resetAll">🏠 Reset All / Back To Home (first scene)</option>
                 </select>
+                <div id="meta-action-hint" class="hint-text" style="display:none; margin-top:4px;"></div>
 
                 <!-- PILIHAN MULTI-TARGET OBJEK -->
                 <div id="target-obj-container" class="display-none">
@@ -1266,6 +1270,27 @@
         controls.enableDamping = true;
         controls.dampingFactor = 0.05;
 
+        // ZOOM "FLY-THROUGH": kelajuan pan (right-click) OrbitControls berkadar dgn jarak
+        // kamera→pivot, dan scroll-in cuma darab jarak tu dgn 0.95 tanpa had → jarak hampir 0
+        // → pan jadi terlalu perlahan. Jadi jarak minimum ditetapkan, dan bila scroll-in
+        // sampai had tu, kamera + pivot ditolak ke depan BERSAMA (jarak kekal → pan normal).
+        // BUKAN controls.minDistance — Pratonton letak pivot 0.01 m di depan kamera &
+        // panggil controls.update(); minDistance akan tolak kamera ke belakang. Listener
+        // CAPTURE di elemen yg sama jalan SEBELUM listener OrbitControls → boleh halang
+        // dolly-nya dgn stopImmediatePropagation.
+        const ORBIT_MIN_DIST = 0.5;
+        const _flyDir = new THREE.Vector3();
+        renderer.domElement.addEventListener('wheel', (e) => {
+            if (!controls.enabled || !controls.enableZoom || e.deltaY >= 0) return;
+            if (mainCamera.position.distanceTo(controls.target) > ORBIT_MIN_DIST) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            const step = ORBIT_MIN_DIST * 0.3 * Math.min(3, Math.abs(e.deltaY) / 100 || 1);
+            _flyDir.subVectors(controls.target, mainCamera.position).normalize();
+            mainCamera.position.addScaledVector(_flyDir, step);
+            controls.target.addScaledVector(_flyDir, step);
+        }, { capture: true, passive: false });
+
         // Kekalkan pivot putaran OrbitControls di tengah-tengah SEMUA kandungan scene
         // (bukan dunia 0,0,0 atau titik rawak tiap klik — itu punca "lompat radius"
         // macam zoom tiba-tiba bila klik jauh). Dipanggil bila STRUKTUR scene berubah
@@ -1643,7 +1668,7 @@
             const size = box.getSize(new THREE.Vector3());
             const maxDim = Math.max(size.x, size.y, size.z) || 1;
 
-            const distance = maxDim * 2.5;
+            const distance = Math.max(maxDim * 2.5, ORBIT_MIN_DIST * 1.2);
             const direction = new THREE.Vector3()
                 .subVectors(mainCamera.position, controls.target)
                 .normalize();
@@ -2473,6 +2498,14 @@
             toggleActionsContainer.style.display = 'none';
 
             const val = selectAction.value;
+            const META_HINTS = {
+                undoLastTrigger: 'Restores the scene to exactly how it was before the most recent trigger (positions, visibility, animation, colour, actions on/off). Objects the user moved since then go back too. Can be repeated.',
+                resetScene: 'Resets this scene to its starting state: camera back to the Initial Camera Position and "On Scene Start" actions run again.',
+                resetAll: 'Goes back to the FIRST scene and starts everything from the beginning — use after all missions are done.'
+            };
+            const metaHint = document.getElementById('meta-action-hint');
+            metaHint.textContent = META_HINTS[val] || '';
+            metaHint.style.display = META_HINTS[val] ? 'block' : 'none';
             if (val === 'playSound') {
                 audioSelectContainer.style.display = 'block';
             } else if (val === 'popInfo') {
@@ -2761,7 +2794,22 @@
             getTargetObjects,
             onEditAction: (act) => beginActionEdit(act),
             onActionDeleted: (act) => { if (act.id === editingActionId) exitActionEditMode(); },
-            getEditingActionId: () => editingActionId
+            getEditingActionId: () => editingActionId,
+            // Action meta (js/interactions/scene-history.js). Kedua-duanya bertindak pada viewport
+            // Pratonton SAHAJA — sandbox, dibuang & dimuat semula bila keluar Pratonton.
+            getActiveSceneId: () => activeSceneId,
+            rebuildPhysics: () => buildPhysicsWorldFromScene(),
+            restartScene: () => {
+                if (isARSession) {
+                    loadedModelsList.forEach(m => {
+                        m.visible = (m.userData.primType === 'zone') ? false : (m.userData.initialVisibility !== false);
+                    });
+                    buildPhysicsWorldFromScene();
+                    fireSceneStartTriggers();
+                } else {
+                    applyPreviewVisibilityAndCamera();
+                }
+            }
         });
 
         // Pilih/nyahpilih objek (js/ui/selection.js) — selectObject, deselectObject.

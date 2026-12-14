@@ -132,6 +132,7 @@
         import { createPointerGrab } from './js/interactions/pointer-grab.js';
         import { applyStepMove, updateStepMoveTweens } from './js/interactions/step-move.js';
         import { isActionEnabled, markActionRan, applyToggleActions, resetActionStates } from './js/interactions/action-state.js';
+        import { META_ACTIONS, beginScene, recordBeforeTrigger, runMetaAction, trackSound, captureSnapshot, setPendingSnapshot, takePendingSnapshot } from './js/interactions/scene-history.js';
         import { createLocomotion } from './js/core/locomotion.js';
         import { MeshBVH } from 'three-mesh-bvh'; // pecutan sinar perlanggaran kamera
         import { buildPlayZoneFromData, constrainOrbitToPlayZone, createPlayZoneFader, updatePlayZoneFader } from './js/core/play-zone.js';
@@ -651,6 +652,8 @@
             loadedModelsList.forEach(m => {
                 if (m.userData.mixer && m.userData.animAction) resetModelAnimation(m);
             });
+            // Keadaan awal scene (utk 🔄 Reset Scene) + kosongkan sejarah Undo.
+            beginScene(loadedModelsList);
 
             loadedModelsList.forEach(m => {
                 if (m.userData.interactions && m.userData.interactions.some(act => act.trigger === 'onStart')) {
@@ -818,15 +821,43 @@
             return targets.length > 0 ? targets : [sourceModel];
         }
 
+        // ACTION META (↩️ Undo / 🔄 Reset Scene / 🏠 Reset All) — logik dikongsi dlm
+        // js/interactions/scene-history.js; di sini cuma sambungan khusus viewer.
+        function restartCurrentScene() {
+            if (isARSession && renderer.xr.isPresenting) {
+                loadedModelsList.forEach(m => {
+                    m.visible = (m.userData.primType === 'zone') ? false : (m.userData.initialVisibility !== false);
+                });
+                buildPhysicsWorldFromScene();
+                fireSceneStartTriggers();
+            } else {
+                applyVisibilityAndCamera();
+            }
+        }
+        const metaCtx = {
+            models: () => loadedModelsList,
+            rebuildPhysics: () => buildPhysicsWorldFromScene(),
+            restartScene: restartCurrentScene,
+            getFirstSceneId: () => (fullScenesData[0] ? fullScenesData[0].id : null),
+            getActiveSceneId: () => activeSceneId,
+            changeScene: (id) => changeSceneDuringInteraction(id),
+            message: (t) => showPopupMessage(t, 1500)
+        };
+
         function triggerInteraction(model, eventType, clientX, clientY) {
-            if (!model.userData.interactions || !Array.isArray(model.userData.interactions)) return;
+            if (!model.userData.interactions || !Array.isArray(model.userData.interactions)) { takePendingSnapshot(); return; }
 
             const matchingActions = model.userData.interactions.filter(act => act.trigger === eventType && isActionEnabled(act));
-            if (matchingActions.length === 0) return;
+            if (matchingActions.length === 0) { takePendingSnapshot(); return; }
+
+            // Snapshot utk "↩️ Undo Last Trigger" SEBELUM apa-apa berubah.
+            recordBeforeTrigger(eventType, matchingActions, loadedModelsList);
+            const deferredMeta = [];
 
             matchingActions.forEach(config => {
                 if (!isActionEnabled(config)) return; // dinyahaktif oleh action lebih awal dlm cetusan sama
                 markActionRan(config);
+                if (META_ACTIONS.includes(config.action)) { deferredMeta.push(config.action); return; }
                 const targets = getTargetObjects(model, config.targetObjectIds);
 
                 if (config.action === 'toggleModelAnim') {
@@ -918,6 +949,7 @@
                 else if (config.action === 'playSound') {
                     if (config.audioFile && uploadedAudios[config.audioFile]) {
                         const audio = new Audio(peekAssetUrl(uploadedAudios[config.audioFile]));
+                        trackSound(audio); // dihentikan oleh Undo / Reset
                         audio.play();
                     }
                 }
@@ -928,6 +960,11 @@
                     applyToggleActions(config, loadedModelsList);
                 }
             });
+
+            if (deferredMeta.length) {
+                (async () => { for (const k of deferredMeta) await runMetaAction(k, metaCtx); })();
+                return;
+            }
 
             const hasPopInfo = matchingActions.some(a => a.action === 'popInfo');
             if (!hasPopInfo) {
@@ -961,6 +998,8 @@
                 );
                 if (!satisfied) return;
 
+                // Undo trigger zon ni = objek kembali ke tempat SEBELUM digenggam.
+                setPendingSnapshot(captureSnapshot(loadedModelsList, droppedObject));
                 droppedObject.position.copy(zoneObj.position);
                 droppedObject.quaternion.copy(zoneObj.quaternion);
 

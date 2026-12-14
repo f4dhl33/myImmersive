@@ -8,6 +8,7 @@
 import { appState } from '../core/state.js';
 import { arDebug } from '../ui/ar-debug-hud.js';
 import * as CANNON from 'cannon-es';
+import { notePreGrab } from './scene-history.js';
 
 export function createPointerGrab({
     THREE,
@@ -92,6 +93,7 @@ export function createPointerGrab({
     function startMouseGrab(hitModel, grabPoint) {
         const mainCamera = getMainCamera();
         const controls = getControls();
+        notePreGrab(hitModel); // "↩️ Undo Last Trigger" letak-dlm-zon → kembali ke sini
         appState.grabbedObject = hitModel;
         controls.enabled = false; // elak OrbitControls putar/pan kamera serentak masa drag
 
@@ -158,6 +160,7 @@ export function createPointerGrab({
         const { hitModel, controller, mode } = pending;
         const isARSession = getIsARSession();
         const contentRoot = getContentRoot();
+        notePreGrab(hitModel);
         appState.grabbedObject = hitModel;
 
         // Kalau objek ni pernah "terdok" dalam Zon Sasaran (jadi badan statik), hidupkan

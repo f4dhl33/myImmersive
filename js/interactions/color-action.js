@@ -65,6 +65,24 @@ export function applyColorAction(targets, config) {
     });
 }
 
+// Snapshot warna SEMASA semua material objek (utk Undo Last Trigger / Reset Scene —
+// js/interactions/scene-history.js). Color.clone() (bukan getHex) — tiada kehilangan
+// ketepatan bila diundo berulang kali.
+export function captureColorState(root) {
+    const entries = [];
+    root.traverse(node => {
+        if (!node.isMesh) return;
+        nodeMaterials(root, node).forEach(m => entries.push([m, m.color.clone()]));
+    });
+    return { toggled: !!root.userData.colorActionToggled, entries };
+}
+
+export function restoreColorState(root, s) {
+    if (!s) return;
+    s.entries.forEach(([m, c]) => m.color.copy(c));
+    root.userData.colorActionToggled = s.toggled;
+}
+
 // Pulihkan warna asal + reset status togol (cth. bila keluar Pratonton) — tanpa ni,
 // warna yg ditukar semasa Pratonton kekal dlm editor.
 export function resetColorAction(root) {

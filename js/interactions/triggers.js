@@ -5,6 +5,7 @@ import { applyColorAction } from './color-action.js';
 import { applyStepMove } from './step-move.js';
 import { isActionEnabled, markActionRan, applyToggleActions, resetActionStates, findActionById } from './action-state.js';
 import { prepareAnimTarget, resetModelAnimation } from '../core/model-utils.js';
+import { META_ACTIONS, beginScene, recordBeforeTrigger, runMetaAction, trackSound, captureSnapshot, setPendingSnapshot, takePendingSnapshot } from './scene-history.js';
 
 // Sistem trigger/interaksi (onClick, onHover, onStart, zon) — diekstrak dari index.html.
 // changeSceneDuringInteraction/getTargetObjects dihantar sebagai CALLBACK (bukan import
@@ -15,19 +16,36 @@ export function createTriggers({
     getSelectedModel, getLoadedModelsList, getProjectScenesMeta, getPreviewObjectSnapshot,
     showPopupMessage, showInfoPopupAtPointer, scheduleAutoSave,
     changeSceneDuringInteraction, getTargetObjects,
-    onEditAction, onActionDeleted, getEditingActionId
+    onEditAction, onActionDeleted, getEditingActionId,
+    // Action meta (Undo / Reset Scene / Reset All) — lihat scene-history.js.
+    getActiveSceneId, rebuildPhysics, restartScene
 }) {
+    const metaCtx = {
+        models: () => getLoadedModelsList(),
+        rebuildPhysics: () => rebuildPhysics(),
+        restartScene: () => restartScene(),
+        getFirstSceneId: () => { const s = getProjectScenesMeta(); return s.length ? s[0].id : null; },
+        getActiveSceneId: () => getActiveSceneId(),
+        changeScene: (id) => changeSceneDuringInteraction(id),
+        message: (t) => showPopupMessage(t, 1500)
+    };
+
     // TRIGGER LOGIC
     function triggerInteraction(model, eventType, clientX, clientY) {
-        if (!model.userData.interactions || !Array.isArray(model.userData.interactions)) return;
+        if (!model.userData.interactions || !Array.isArray(model.userData.interactions)) { takePendingSnapshot(); return; }
 
         const matchingActions = model.userData.interactions.filter(act => act.trigger === eventType && isActionEnabled(act));
-        if (matchingActions.length === 0) return;
+        if (matchingActions.length === 0) { takePendingSnapshot(); return; }
+
+        // Snapshot utk "↩️ Undo Last Trigger" SEBELUM apa-apa berubah.
+        recordBeforeTrigger(eventType, matchingActions, getLoadedModelsList());
+        const deferredMeta = [];
 
         matchingActions.forEach(config => {
             // Semak semula: action lebih awal dlm cetusan yg SAMA mungkin baru menyahaktifkannya.
             if (!isActionEnabled(config)) return;
             markActionRan(config);
+            if (META_ACTIONS.includes(config.action)) { deferredMeta.push(config.action); return; }
             const targets = getTargetObjects(model, config.targetObjectIds);
 
             // 1. ANIMATION TOGGLE
@@ -126,6 +144,7 @@ export function createTriggers({
                     // peekAssetUrl (segerak): signed URL diprefetch masa projek dimuat/audio
                     // dimuat naik — await di sini akan hilangkan user-gesture autoplay.
                     const audio = new Audio(peekAssetUrl(uploadedAudios[config.audioFile]));
+                    trackSound(audio); // dihentikan oleh Undo / Reset
                     audio.play();
                 }
             }
@@ -136,6 +155,12 @@ export function createTriggers({
                 applyToggleActions(config, getLoadedModelsList());
             }
         });
+
+        // Action meta dilaksana SELEPAS yg lain (popup mesej sendiri).
+        if (deferredMeta.length) {
+            (async () => { for (const k of deferredMeta) await runMetaAction(k, metaCtx); })();
+            return;
+        }
 
         const hasPopInfo = matchingActions.some(a => a.action === 'popInfo');
         if (!hasPopInfo) {
@@ -193,6 +218,9 @@ export function createTriggers({
             const meta = projectScenesMeta.find(s => s.id === act.targetSceneId);
             return `🎬 Switch Scene: ${meta ? meta.name : '(scene deleted)'}`;
         }
+        if (act.action === 'undoLastTrigger') return `↩️ Undo Last Trigger`;
+        if (act.action === 'resetScene') return `🔄 Reset Current Scene`;
+        if (act.action === 'resetAll') return `🏠 Reset All / Back To Home (first scene)`;
         return `⚡ Action`;
     }
 
@@ -273,6 +301,8 @@ export function createTriggers({
         loadedModelsList.forEach(m => {
             if (m.userData.mixer && m.userData.animAction) resetModelAnimation(m);
         });
+        // Keadaan awal scene (utk 🔄 Reset Scene) + kosongkan sejarah Undo.
+        beginScene(loadedModelsList);
 
         loadedModelsList.forEach(m => {
             if (m.userData.interactions && m.userData.interactions.some(act => act.trigger === 'onStart')) {
@@ -313,6 +343,8 @@ export function createTriggers({
             );
             if (!satisfied) return;
 
+            // Undo trigger zon ni = objek kembali ke tempat SEBELUM digenggam.
+            setPendingSnapshot(captureSnapshot(loadedModelsList, droppedObject));
             droppedObject.position.copy(zoneObj.position);
             droppedObject.quaternion.copy(zoneObj.quaternion);
 

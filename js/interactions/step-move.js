@@ -55,6 +55,13 @@ export function updateStepMoveTweens(delta) {
     });
 }
 
+// Destinasi gerakan lancar yg sedang berjalan (null kalau tiada) — snapshot Undo ambil
+// kedudukan AKHIR, bukan separuh jalan.
+export function getStepMoveDestination(obj) {
+    const tw = tweens.get(obj);
+    return tw ? tw.to : null;
+}
+
 // Henti gerakan lancar (objek dipulihkan ke kedudukan asal semasa keluar Pratonton, dll).
 export function cancelStepMove(obj) {
     if (obj) tweens.delete(obj);

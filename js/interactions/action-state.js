@@ -17,6 +17,16 @@ export function resetActionStates() {
     state.clear();
 }
 
+// Salin / pulih keadaan semua action (utk Undo Last Trigger — scene-history.js).
+export function captureActionStates() {
+    return new Map(state);
+}
+
+export function restoreActionStates(saved) {
+    state.clear();
+    if (saved) saved.forEach((v, k) => state.set(k, v));
+}
+
 export function isActionEnabled(act) {
     const key = String(act.id);
     return state.has(key) ? state.get(key) : !act.startDisabled;
