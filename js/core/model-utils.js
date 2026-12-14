@@ -1,5 +1,7 @@
-// Utiliti model KONGSI editor (index.html) + viewer (view.html) — modul daun (tiada import),
-// THREE dihantar eksplisit sebab kedua-dua halaman bina objek THREE jambatan sendiri.
+// Utiliti model KONGSI editor (index.html) + viewer (view.html) — modul daun (hanya import
+// chain-events.js, juga daun), THREE dihantar eksplisit sebab kedua-dua halaman bina objek
+// THREE jambatan sendiri.
+import { emitChainEvent } from '../interactions/chain-events.js';
 
 // BETULKAN COLOR SPACE TEKSTUR MODEL DIMUAT NAIK (ELAK TERLALU TERANG/PUDAR)
 export function fixModelMaterialLighting(THREE, root) {
@@ -109,6 +111,15 @@ export function setupAnimationMixerFor(THREE, object3D, animations) {
                         object3D.userData.animState = 'stopped';
                     }
                 }
+                // Trigger "When Animation Finishes" — klip penuh LoopOnce tamat di sini (julat
+                // masa dipotong pula dikesan oleh gelung animate(), lihat notifyAnimEnd).
+                emitChainEvent(object3D, 'onAnimEnd', { phase: e.direction < 0 ? 'start' : 'end' });
+            }
+        });
+        // Mod Loop (LoopRepeat, klip penuh): setiap kali satu kitaran tamat.
+        mixer.addEventListener('loop', function (e) {
+            if (e.action === object3D.userData.animAction) {
+                emitChainEvent(object3D, 'onAnimEnd', { phase: e.action.timeScale < 0 ? 'start' : 'end' });
             }
         });
     }

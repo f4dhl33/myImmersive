@@ -5,6 +5,7 @@ import { applyColorAction } from './color-action.js';
 import { applyStepMove } from './step-move.js';
 import { isActionEnabled, markActionRan, applyToggleActions, resetActionStates, findActionById } from './action-state.js';
 import { prepareAnimTarget, resetModelAnimation } from '../core/model-utils.js';
+import { CHAIN_TRIGGERS, matchesEndPhase } from './chain-events.js';
 import { META_ACTIONS, beginScene, recordBeforeTrigger, runMetaAction, trackSound, captureSnapshot, setPendingSnapshot, takePendingSnapshot } from './scene-history.js';
 
 // Sistem trigger/interaksi (onClick, onHover, onStart, zon) — diekstrak dari index.html.
@@ -31,10 +32,11 @@ export function createTriggers({
     };
 
     // TRIGGER LOGIC
-    function triggerInteraction(model, eventType, clientX, clientY) {
+    // eventInfo: hanya utk trigger rantaian (onAnimEnd/onMoveEnd) — { phase } bagi penapis "Which end".
+    function triggerInteraction(model, eventType, clientX, clientY, eventInfo) {
         if (!model.userData.interactions || !Array.isArray(model.userData.interactions)) { takePendingSnapshot(); return; }
 
-        const matchingActions = model.userData.interactions.filter(act => act.trigger === eventType && isActionEnabled(act));
+        const matchingActions = model.userData.interactions.filter(act => act.trigger === eventType && isActionEnabled(act) && matchesEndPhase(act, eventInfo));
         if (matchingActions.length === 0) { takePendingSnapshot(); return; }
 
         // Snapshot utk "↩️ Undo Last Trigger" SEBELUM apa-apa berubah.
@@ -163,7 +165,7 @@ export function createTriggers({
         }
 
         const hasPopInfo = matchingActions.some(a => a.action === 'popInfo');
-        if (!hasPopInfo) {
+        if (!hasPopInfo && !CHAIN_TRIGGERS.includes(eventType)) {
             showPopupMessage(`⚡ ${matchingActions.length} Action(s) Executed!`, 1500);
         }
     }
@@ -248,6 +250,12 @@ export function createTriggers({
             } else if (act.trigger === 'onStart') {
                 badgeClass = 'badge-start';
                 badgeText = 'START';
+            } else if (act.trigger === 'onAnimEnd') {
+                badgeClass = 'badge-chain';
+                badgeText = 'ANIM END';
+            } else if (act.trigger === 'onMoveEnd') {
+                badgeClass = 'badge-chain';
+                badgeText = 'MOVED';
             }
 
             const summary = escapeHtml(getActionSummaryText(act, selectedModel));

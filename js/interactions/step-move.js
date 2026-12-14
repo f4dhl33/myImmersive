@@ -5,9 +5,12 @@
 //   'instant' (lalai, projek lama) — terus lompat ke lokasi baharu (teleport).
 //   'smooth'  — bergerak lancar ke lokasi baharu dlm config.stepDuration saat (ease in-out).
 // Gerakan lancar dikemas kini setiap bingkai oleh updateStepMoveTweens(delta) dlm gelung
-// animate() halaman masing-masing. Modul daun: tiada import (THREE dihantar eksplisit).
+// animate() halaman masing-masing. Modul daun (THREE dihantar eksplisit; hanya import
+// chain-events.js, juga daun). Bila gerakan SELESAI → acara 'onMoveEnd' (trigger
+// "After Movement") pada objek yg bergerak.
+import { emitChainEvent } from './chain-events.js';
 
-const tweens = new Map(); // objek -> { from: Vector3, to: Vector3, t: saat berlalu, dur: saat }
+const tweens = new Map(); // objek -> { from: Vector3, to: Vector3, t: saat berlalu, dur: saat, phase }
 
 function easeInOutCubic(x) {
     return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
@@ -27,6 +30,7 @@ export function applyStepMove(THREE, targets, config) {
             targetObj.userData.stepStateToggle = !targetObj.userData.stepStateToggle;
         }
         stepVec.multiplyScalar(sign);
+        const phase = sign > 0 ? 'away' : 'back';
 
         // Klik lagi semasa objek masih bergerak: langkah seterusnya bermula dari DESTINASI
         // gerakan semasa (bukan kedudukan separuh jalan) supaya jumlah anjakan kekal tepat
@@ -36,10 +40,11 @@ export function applyStepMove(THREE, targets, config) {
         const dest = base.add(stepVec);
 
         if (smooth) {
-            tweens.set(targetObj, { from: targetObj.position.clone(), to: dest, t: 0, dur });
+            tweens.set(targetObj, { from: targetObj.position.clone(), to: dest, t: 0, dur, phase });
         } else {
             tweens.delete(targetObj);
             targetObj.position.copy(dest);
+            emitChainEvent(targetObj, 'onMoveEnd', { phase });
         }
     });
 }
@@ -51,7 +56,10 @@ export function updateStepMoveTweens(delta) {
         tw.t += dt;
         const k = Math.min(tw.t / tw.dur, 1);
         obj.position.lerpVectors(tw.from, tw.to, easeInOutCubic(k));
-        if (k >= 1) tweens.delete(obj);
+        if (k >= 1) {
+            tweens.delete(obj);
+            emitChainEvent(obj, 'onMoveEnd', { phase: tw.phase });
+        }
     });
 }
 

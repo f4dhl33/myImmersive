@@ -9,6 +9,7 @@ import { AR_GRAB_VELOCITY_BLEND } from '../interactions/grab-ar.js';
 import { appState } from './state.js';
 import { getActiveAnimConfig } from './model-utils.js';
 import { updateStepMoveTweens } from '../interactions/step-move.js';
+import { emitChainEvent, flushChainEvents } from '../interactions/chain-events.js';
 import { arDebug } from '../ui/ar-debug-hud.js';
 import { constrainOrbitToPlayZone, updatePlayZoneFader } from './play-zone.js';
 import * as CANNON from 'cannon-es';
@@ -270,7 +271,9 @@ export function createLoop({
                 if (action.timeScale > 0 && action.time >= endTime) {
                     if (dir === 'pingpong') {
                         action.timeScale = -1;
+                        emitChainEvent(m, 'onAnimEnd', { phase: 'end' });
                     } else if (m.userData.interactions) {
+                        emitChainEvent(m, 'onAnimEnd', { phase: 'end' });
                         const act = getActiveAnimConfig(m);
                         if (act && act.animMode === 'toggleReverse') {
                             action.paused = true;
@@ -288,7 +291,9 @@ export function createLoop({
                 else if (action.timeScale < 0 && action.time <= startTime) {
                     if (dir === 'pingpong') {
                         action.timeScale = 1;
+                        emitChainEvent(m, 'onAnimEnd', { phase: 'start' });
                     } else if (m.userData.interactions) {
+                        emitChainEvent(m, 'onAnimEnd', { phase: 'start' });
                         const act = getActiveAnimConfig(m);
                         if (act && act.animMode === 'toggleReverse') {
                             action.paused = true;
@@ -311,6 +316,10 @@ export function createLoop({
                 m.rotation.y += 0.01;
             }
         });
+
+        // Trigger "When Animation Finishes" / "After Movement" (js/interactions/chain-events.js)
+        // — sekali sebingkai, selepas semua animasi & gerakan bingkai ni dikemas kini.
+        flushChainEvents();
 
         renderer.render(scene, mainCamera);
     }

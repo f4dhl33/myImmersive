@@ -20,6 +20,7 @@ import { appState } from '../core/state.js';
 import { captureActionStates, restoreActionStates } from './action-state.js';
 import { captureColorState, restoreColorState } from './color-action.js';
 import { cancelStepMove, getStepMoveDestination } from './step-move.js';
+import { CHAIN_TRIGGERS, clearChainEvents } from './chain-events.js';
 
 const UNDO_MAX = 30;
 const undoStack = [];
@@ -147,13 +148,16 @@ export function takePendingSnapshot() { const s = pendingSnapshot; pendingSnapsh
 // Dipanggil dlm fireSceneStartTriggers SEBELUM trigger onStart: keadaan awal scene.
 export function beginScene(models) {
     clearUndo();
+    clearChainEvents();
     sceneStart = captureSnapshot(models);
 }
 
 // Simpan snapshot SEBELUM action dlm satu cetusan dijalankan (kalau layak).
 export function recordBeforeTrigger(eventType, actions, models) {
     const pending = takePendingSnapshot();
-    if (eventType === 'onStart') return;
+    // onStart & trigger rantaian (animasi tamat / gerakan selesai) = automatik, bukan
+    // tindakan pengguna — jangan penuhi timbunan Undo (gelung boleh cetus setiap kitaran).
+    if (eventType === 'onStart' || CHAIN_TRIGGERS.includes(eventType)) return;
     if (actions.some(a => a.action === 'undoLastTrigger')) return;
     const changes = actions.some(a => STATE_ACTIONS.includes(a.action));
     if (pending) pushUndo(pending);                       // letak dlm zon = perubahan
@@ -188,6 +192,7 @@ function releaseGrab() {
 //   getFirstSceneId(), getActiveSceneId(), changeScene(id) (async)
 //   message(text)      — popup ringkas
 export async function runMetaAction(kind, ctx) {
+    clearChainEvents();   // acara animasi/gerakan tertunggak drpd keadaan sebelum dipulihkan
     if (kind === 'undoLastTrigger') {
         const snap = undoStack.pop();
         if (!snap) { ctx.message('↩️ Nothing to undo'); return; }

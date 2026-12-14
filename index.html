@@ -417,6 +417,7 @@
         .badge-hover { background: #e67e22; color: white; }
         .badge-zone { background: #00e5ff; color: #003844; }
         .badge-start { background: #2ecc71; color: #06310f; }
+        .badge-chain { background: #f06292; color: #3b0a1c; }
 
         .action-item-desc {
             font-size: 11px;
@@ -775,7 +776,15 @@
                     <option value="onHover">User Hovers Mouse (On Hover)</option>
                     <option value="onPlaceInZone">Object Placed In This Zone (Pick &amp; Place)</option>
                     <option value="onUserEnterZone">User Enters This Zone (Proximity/Wayfinding)</option>
+                    <option value="onAnimEnd">🎬 When This Object's Animation Finishes (Anim End)</option>
+                    <option value="onMoveEnd">🚗 After This Object Finishes Moving (Step Move End)</option>
                 </select>
+
+                <div id="end-phase-container" class="display-none">
+                    <label for="select-end-phase">Which end:</label>
+                    <select id="select-end-phase"></select>
+                    <div id="end-phase-hint" class="hint-text" style="margin-top:4px;"></div>
+                </div>
 
                 <div id="watch-obj-container" class="display-none">
                     <label for="select-watch-objects">Select Monitored Objects (Grabbable):</label>
@@ -929,6 +938,7 @@
             <h3>📋 Action List</h3>
             <!-- SENARAI TINDAKAN AKTIF TERDAFTAR -->
             <div class="section-box">
+                <button type="button" id="btn-open-flow-view" class="btn-secondary" style="background:#5e35b1; font-weight:bold; margin-bottom:8px;" title="See every trigger → action → target in this scene as a diagram">🗺️ View Interaction Flow (whole scene)</button>
                 <label>📋 Registered Actions:</label>
                 <ul id="saved-actions-list" class="hierarchy-list">
                     <li class="hierarchy-empty-msg">No actions registered</li>
@@ -1157,6 +1167,8 @@
         import { createColliders } from './js/physics/colliders.js';
         import { createPopups } from './js/ui/popup.js';
         import { createTriggers } from './js/interactions/triggers.js';
+        import { createFlowView } from './js/interactions/flow-view.js';
+        import { setChainHandler } from './js/interactions/chain-events.js';
         import { createInspector } from './js/ui/inspector.js';
         import { createColliderPartsPanel } from './js/ui/collider-parts-panel.js';
         import { createHierarchy } from './js/ui/hierarchy.js';
@@ -2478,6 +2490,28 @@
         const watchObjContainer = document.getElementById('watch-obj-container');
         const selectWatchObjects = document.getElementById('select-watch-objects');
 
+        // Trigger rantaian (js/interactions/chain-events.js): pilihan "Which end" ikut jenis.
+        const endPhaseContainer = document.getElementById('end-phase-container');
+        const selectEndPhase = document.getElementById('select-end-phase');
+        const END_PHASES = {
+            onAnimEnd: {
+                options: [['any', 'Every time it finishes (any end)'], ['end', 'Reached the END (played forward / opened)'], ['start', 'Back at the START (played in reverse / closed)']],
+                hint: "Fires when THIS object's animation finishes one cycle (Once: when it stops · Loop: every loop · Toggle: after each open/close). Start the animation with a 'Play / Pause Model Animation' action."
+            },
+            onMoveEnd: {
+                options: [['any', 'Every time it stops moving'], ['away', 'After moving forward (Toggle click 1 / normal step)'], ['back', 'After returning to original (Toggle click 2)']],
+                hint: "Fires when a 'Step Movement' action on THIS object finishes (Smooth: when it arrives · Instant: right away). Tip: chain several objects one after another."
+            }
+        };
+        function syncEndPhaseOptions(trigger, value) {
+            const cfg = END_PHASES[trigger];
+            endPhaseContainer.style.display = cfg ? 'block' : 'none';
+            if (!cfg) return;
+            selectEndPhase.innerHTML = cfg.options.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
+            selectEndPhase.value = value || 'any';
+            document.getElementById('end-phase-hint').textContent = cfg.hint;
+        }
+
         document.getElementById('select-trigger').addEventListener('change', function () {
             if (this.value === 'onPlaceInZone') {
                 watchObjContainer.style.display = 'block';
@@ -2485,6 +2519,7 @@
             } else {
                 watchObjContainer.style.display = 'none';
             }
+            syncEndPhaseOptions(this.value);
         });
 
         selectAction.addEventListener('change', () => {
@@ -2812,6 +2847,13 @@
             }
         });
 
+        // Trigger rantaian "When Animation Finishes" / "After Movement" (chain-events.js) —
+        // diproses sekali sebingkai oleh loop.js. Hanya semasa main (Pratonton/AR).
+        setChainHandler((obj, type, info) => {
+            if (!isPreviewMode && !isARSession) return;
+            triggerInteraction(obj, type, undefined, undefined, info);
+        });
+
         // Pilih/nyahpilih objek (js/ui/selection.js) — selectObject, deselectObject.
         const { selectObject, deselectObject } = createSelection({
             getIsPreviewMode: () => isPreviewMode,
@@ -2840,6 +2882,23 @@
 
         document.getElementById('btn-manual-deselect').addEventListener('click', () => {
             deselectObject();
+        });
+
+        // 🗺️ Rajah aliran SEMUA interaksi dlm scene semasa (js/interactions/flow-view.js).
+        // Paparan sahaja; klik action → pilih objek pemilik + buka borang edit.
+        const flowView = createFlowView({
+            getModels: () => loadedModelsList,
+            getCameraMarker: () => previewCameraMarker,
+            getSceneName: () => { const s = projectScenesMeta.find(m => m.id === activeSceneId); return s ? s.name : 'Scene'; },
+            getScenesMeta: () => projectScenesMeta,
+            onSelectObject: (obj) => selectObject(obj),
+            onEditAction: (owner, act) => {
+                selectObject(owner);
+                if (selectedModel === owner) beginActionEdit(act);
+            }
+        });
+        document.getElementById('btn-open-flow-view').addEventListener('click', () => {
+            if (!isPreviewMode) flowView.open();
         });
 
         document.getElementById('btn-duplicate-object').addEventListener('click', () => { duplicateSelectedObject(); });
@@ -2963,7 +3022,8 @@
                 runOnce: document.getElementById('chk-action-run-once').checked,
                 targetObjectIds: selectedTargets.length > 0 ? selectedTargets : ['self'],
                 watchObjectIds: trigger === 'onPlaceInZone' ? selectedWatchObjects : [],
-                zoneTriggerMode: trigger === 'onPlaceInZone' ? document.getElementById('select-zone-trigger-mode').value : 'collision'
+                zoneTriggerMode: trigger === 'onPlaceInZone' ? document.getElementById('select-zone-trigger-mode').value : 'collision',
+                endPhase: END_PHASES[trigger] ? selectEndPhase.value : undefined
             };
 
             if (!selectedModel.userData.interactions) {
@@ -3035,6 +3095,7 @@
                 [...selectWatchObjects.options].forEach(o => { o.selected = watch.includes(o.value); });
                 document.getElementById('select-zone-trigger-mode').value = act.zoneTriggerMode || 'collision';
             }
+            syncEndPhaseOptions(act.trigger, act.endPhase);
 
             selectAction.value = act.action;
             selectAction.dispatchEvent(new Event('change')); // papar bekas & isi semula senarai sasaran

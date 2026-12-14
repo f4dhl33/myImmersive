@@ -131,6 +131,7 @@
         } from './js/interactions/grab-ar.js';
         import { createPointerGrab } from './js/interactions/pointer-grab.js';
         import { applyStepMove, updateStepMoveTweens } from './js/interactions/step-move.js';
+        import { emitChainEvent, flushChainEvents, setChainHandler, matchesEndPhase } from './js/interactions/chain-events.js';
         import { isActionEnabled, markActionRan, applyToggleActions, resetActionStates } from './js/interactions/action-state.js';
         import { META_ACTIONS, beginScene, recordBeforeTrigger, runMetaAction, trackSound, captureSnapshot, setPendingSnapshot, takePendingSnapshot } from './js/interactions/scene-history.js';
         import { createLocomotion } from './js/core/locomotion.js';
@@ -844,10 +845,13 @@
             message: (t) => showPopupMessage(t, 1500)
         };
 
-        function triggerInteraction(model, eventType, clientX, clientY) {
+        // Trigger rantaian (animasi tamat / gerakan selesai) — chain-events.js, diproses sebingkai sekali.
+        setChainHandler((obj, type, info) => triggerInteraction(obj, type, undefined, undefined, info));
+
+        function triggerInteraction(model, eventType, clientX, clientY, eventInfo) {
             if (!model.userData.interactions || !Array.isArray(model.userData.interactions)) { takePendingSnapshot(); return; }
 
-            const matchingActions = model.userData.interactions.filter(act => act.trigger === eventType && isActionEnabled(act));
+            const matchingActions = model.userData.interactions.filter(act => act.trigger === eventType && isActionEnabled(act) && matchesEndPhase(act, eventInfo));
             if (matchingActions.length === 0) { takePendingSnapshot(); return; }
 
             // Snapshot utk "↩️ Undo Last Trigger" SEBELUM apa-apa berubah.
@@ -1346,7 +1350,9 @@
                     if (action.timeScale > 0 && action.time >= endTime) {
                         if (dir === 'pingpong') {
                             action.timeScale = -1;
+                            emitChainEvent(m, 'onAnimEnd', { phase: 'end' });
                         } else if (m.userData.interactions) {
+                            emitChainEvent(m, 'onAnimEnd', { phase: 'end' });
                             const act = getActiveAnimConfig(m);
                             if (act && act.animMode === 'toggleReverse') {
                                 action.paused = true;
@@ -1364,7 +1370,9 @@
                     else if (action.timeScale < 0 && action.time <= startTime) {
                         if (dir === 'pingpong') {
                             action.timeScale = 1;
+                            emitChainEvent(m, 'onAnimEnd', { phase: 'start' });
                         } else if (m.userData.interactions) {
+                            emitChainEvent(m, 'onAnimEnd', { phase: 'start' });
                             const act = getActiveAnimConfig(m);
                             if (act && act.animMode === 'toggleReverse') {
                                 action.paused = true;
@@ -1387,6 +1395,9 @@
                     m.rotation.y += 0.01;
                 }
             });
+
+            // Trigger "When Animation Finishes" / "After Movement" (chain-events.js).
+            flushChainEvents();
 
             renderer.render(scene, mainCamera);
         }
