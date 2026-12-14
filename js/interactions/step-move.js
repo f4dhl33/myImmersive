@@ -4,20 +4,24 @@
 // Gaya gerakan (config.stepAnim):
 //   'instant' (lalai, projek lama) — terus lompat ke lokasi baharu (teleport).
 //   'smooth'  — bergerak lancar ke lokasi baharu dlm config.stepDuration saat (ease in-out).
+//   'linear'  — sama tetapi kelajuan tetap (tiada pecutan/nyahpecutan); sesuai utk rantai
+//               "After Movement" supaya gerakan berterusan tak tersentak setiap langkah.
 // Gerakan lancar dikemas kini setiap bingkai oleh updateStepMoveTweens(delta) dlm gelung
 // animate() halaman masing-masing. Modul daun (THREE dihantar eksplisit; hanya import
 // chain-events.js, juga daun). Bila gerakan SELESAI → acara 'onMoveEnd' (trigger
 // "After Movement") pada objek yg bergerak.
 import { emitChainEvent } from './chain-events.js';
 
-const tweens = new Map(); // objek -> { from: Vector3, to: Vector3, t: saat berlalu, dur: saat, phase }
+const tweens = new Map(); // objek -> { from: Vector3, to: Vector3, t: saat berlalu, dur: saat, phase, linear }
+const carry = new Map();  // objek -> baki saat gerakan linear yg baru tamat (bingkai semasa sahaja)
 
 function easeInOutCubic(x) {
     return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 }
 
 export function applyStepMove(THREE, targets, config) {
-    const smooth = config.stepAnim === 'smooth';
+    const smooth = config.stepAnim === 'smooth' || config.stepAnim === 'linear';
+    const linear = config.stepAnim === 'linear';
     const dur = Math.max(0.05, Number(config.stepDuration) || 1);
 
     targets.forEach(targetObj => {
@@ -40,7 +44,13 @@ export function applyStepMove(THREE, targets, config) {
         const dest = base.add(stepVec);
 
         if (smooth) {
-            tweens.set(targetObj, { from: targetObj.position.clone(), to: dest, t: 0, dur, phase });
+            // Linear disambung dlm bingkai yg sama gerakan sebelumnya tamat (rantai After
+            // Movement) → mula dgn baki masa itu supaya kelajuan kekal sekata tanpa sentakan.
+            const t0 = linear ? Math.min(carry.get(targetObj) || 0, dur) : 0;
+            carry.delete(targetObj);
+            const from = targetObj.position.clone();
+            tweens.set(targetObj, { from, to: dest, t: t0, dur, phase, linear });
+            if (t0 > 0) targetObj.position.lerpVectors(from, dest, t0 / dur);
         } else {
             tweens.delete(targetObj);
             targetObj.position.copy(dest);
@@ -50,14 +60,16 @@ export function applyStepMove(THREE, targets, config) {
 }
 
 export function updateStepMoveTweens(delta) {
+    carry.clear(); // baki hanya sah dlm bingkai ia dihasilkan
     if (tweens.size === 0) return;
     const dt = Math.min(delta || 0, 0.1); // bingkai tersekat jangan lompat jauh
     tweens.forEach((tw, obj) => {
         tw.t += dt;
         const k = Math.min(tw.t / tw.dur, 1);
-        obj.position.lerpVectors(tw.from, tw.to, easeInOutCubic(k));
+        obj.position.lerpVectors(tw.from, tw.to, tw.linear ? k : easeInOutCubic(k));
         if (k >= 1) {
             tweens.delete(obj);
+            if (tw.linear) carry.set(obj, tw.t - tw.dur);
             emitChainEvent(obj, 'onMoveEnd', { phase: tw.phase });
         }
     });
@@ -72,6 +84,6 @@ export function getStepMoveDestination(obj) {
 
 // Henti gerakan lancar (objek dipulihkan ke kedudukan asal semasa keluar Pratonton, dll).
 export function cancelStepMove(obj) {
-    if (obj) tweens.delete(obj);
-    else tweens.clear();
+    if (obj) { tweens.delete(obj); carry.delete(obj); }
+    else { tweens.clear(); carry.clear(); }
 }

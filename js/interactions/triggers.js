@@ -194,7 +194,7 @@ export function createTriggers({
     function getActionSummaryText(act, sourceModel) {
         if (act.action === 'popInfo') return `💬 ${act.noteTitle ? act.noteTitle + ': ' : ''}"${act.note || ''}"`;
         if (act.action === 'toggleModelAnim') return `🎬 Animation${act.animClip ? ' "' + act.animClip + '"' : ''} (${act.animMode}) → ${resolveTargetNamesText(sourceModel, act.targetObjectIds)}`;
-        if (act.action === 'stepMove') return `🚗 Step Move (${act.stepX}, ${act.stepY}, ${act.stepZ})${act.stepAnim === 'smooth' ? ` smooth ${act.stepDuration || 1}s` : ''} → ${resolveTargetNamesText(sourceModel, act.targetObjectIds)}`;
+        if (act.action === 'stepMove') return `🚗 Step Move (${act.stepX}, ${act.stepY}, ${act.stepZ})${act.stepAnim === 'smooth' || act.stepAnim === 'linear' ? ` ${act.stepAnim} ${act.stepDuration || 1}s` : ''} → ${resolveTargetNamesText(sourceModel, act.targetObjectIds)}`;
         if (act.action === 'toggleTargetVisibility') return `👁️ Toggle Visibility → ${resolveTargetNamesText(sourceModel, act.targetObjectIds)}`;
         if (act.action === 'playSound') return `🎵 Audio: ${act.audioFile}`;
         if (act.action === 'changeColor') {

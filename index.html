@@ -868,7 +868,8 @@
                     <label for="select-step-anim" style="margin-top: 5px;">Movement Style:</label>
                     <select id="select-step-anim">
                         <option value="instant">Instant (Teleport)</option>
-                        <option value="smooth">Smooth (Animate To Position)</option>
+                        <option value="smooth">Smooth (Ease In / Slow Down At End)</option>
+                        <option value="linear">Linear (Constant Speed, No Deceleration)</option>
                     </select>
                     <div id="step-duration-row" style="display:none;">
                         <label for="input-step-duration" style="margin-top: 5px;">Movement Duration (seconds):</label>
@@ -2610,7 +2611,7 @@
         // LOGIK MODAL INSPECTOR & PREVIEW MASA ANIMASI
         // -------------------------------------------------------------
         document.getElementById('select-step-anim').addEventListener('change', (e) => {
-            document.getElementById('step-duration-row').style.display = e.target.value === 'smooth' ? 'block' : 'none';
+            document.getElementById('step-duration-row').style.display = e.target.value !== 'instant' ? 'block' : 'none';
         });
         selectTargetObjects.addEventListener('change', () => {
             if (selectAction.value === 'toggleModelAnim') updateAnimClipDropdown();
