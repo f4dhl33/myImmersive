@@ -383,6 +383,11 @@ export function createProjectStore({
             const mesh = addPrimitive(objData.primType, { presetText: objData.textContent, id: objData.id, skipSelect: true });
             if (!mesh) { resolve(null); return; }
 
+            // Nama yg ditukar pengguna (✏️ Rename) — addPrimitive() beri nama LALAI
+            // ("🧊 Cube" dll); tanpa baris ni nama asal hilang setiap kali scene dimuat/ditukar
+            // dan autosave seterusnya menulis nama lalai tu ke projek.
+            if (objData.fileName) mesh.userData.fileName = objData.fileName;
+
             mesh.position.fromArray(objData.position);
             mesh.rotation.set(objData.rotation[0], objData.rotation[1], objData.rotation[2]);
             mesh.scale.fromArray(objData.scale);
@@ -434,6 +439,11 @@ export function createProjectStore({
         setSaveStatusText('⏳ Loading project...');
 
         try {
+            // Muatan GAGAL (rangkaian lemah/putus, sesi tamat...) MESTI jadi ralat, BUKAN
+            // "projek baharu kosong". Kes sebenar 2026-12-14: dulu ralat = null = projek
+            // kosong "New project."; sebarang suntingan / klik My Projects lepas tu menulis
+            // projek kosong tu ke atas data sebenar (semua scene & objek hilang). Viewport
+            // belum disentuh di titik ni — pemanggil (openProjectById) kekalkan skrin projek.
             const row = await loadProjectRow(projectId);
             const data = row ? row.data : null;
 
@@ -450,7 +460,7 @@ export function createProjectStore({
             setProjectScenesMeta(projectScenesMeta);
             setActiveSceneId(null);
 
-            if (!data || !data.scenes) {
+            if (!data || !Array.isArray(data.scenes) || data.scenes.length === 0) {
                 const newId = 'scene_' + (Date.now() + Math.random());
                 projectScenesMeta = [{ id: newId, name: 'Scene 1' }];
                 setProjectScenesMeta(projectScenesMeta);
@@ -507,14 +517,22 @@ export function createProjectStore({
         if (!projectScenesMeta.some(s => s.id === sceneId)) return false;
 
         let myGen = null, done = false;
+        // Dibaca SEBELUM setIsRestoringProject(true) di bawah: adakah scene semasa MASIH
+        // dimuat (klik scene lain sebelum muatan siap)?
+        const midLoad = getIsRestoringProject();
         setIsRestoringProject(true);
+        setSaveStatusText('⏳ Loading scene...');
         try {
             const sceneDataCache = getSceneDataCache();
             // Semasa Pratonton, viewport = keadaan UJIAN (objek dah dianjak/jatuh/disorok).
             // JANGAN tulis ke cache: ia akan jadi data scene sebenar & di-autosave selepas
             // keluar Pratonton (objek "hilang"/beralih). Scene yg diedit dah disimpan ke
             // cache oleh beginPreviewSceneSandbox() masa masuk Pratonton.
-            if (activeSceneId && !skipSerialize && !getIsPreviewMode()) {
+            // Semasa scene MASIH DIMUAT (midLoad), viewport cuma separuh siap — JANGAN tulis
+            // ke cache juga; cache dah ada data penuh scene tu. Kes sebenar 2026-12-14: di
+            // komputer baharu (GLB belum di-cache, muatan lambat) pengguna tukar scene
+            // sebelum siap → objek yg belum dimuat terpadam drpd projek selepas autosave.
+            if (activeSceneId && !skipSerialize && !getIsPreviewMode() && !midLoad) {
                 sceneDataCache[activeSceneId] = serializeSceneObjectsCameraColor();
             }
 
@@ -528,6 +546,8 @@ export function createProjectStore({
 
             renderScenesList();
             renderObjectsList();
+            // Jangan timpa amaran "Failed to load" drpd applySceneDataToViewport().
+            if (unloadedObjects.length === 0) setSaveStatusText('💾 Scene loaded.');
             done = true;
         } finally {
             if (myGen === null || myGen === sceneLoadGen) setIsRestoringProject(false);
@@ -541,7 +561,9 @@ export function createProjectStore({
     function beginPreviewSceneSandbox() {
         const id = getActiveSceneId();
         const cache = getSceneDataCache();
-        if (id) cache[id] = serializeSceneObjectsCameraColor();
+        // Scene masih dimuat (cth. sesi VR/AR dimulakan sebelum muatan siap): viewport
+        // separuh siap — kekalkan data penuh dlm cache (lihat nota midLoad di switchToScene).
+        if (id && !getIsRestoringProject()) cache[id] = serializeSceneObjectsCameraColor();
         previewHomeSceneId = id;
         previewCacheBackup = JSON.parse(JSON.stringify(cache));
         previewSandboxActive = true;

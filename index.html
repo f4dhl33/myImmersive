@@ -1666,7 +1666,15 @@
             setPreviewMode(false);
         });
 
-        btnTogglePreview.addEventListener('click', () => setPreviewMode(true));
+        // Scene masih dimuat: jangan masuk Pratonton (snapshot/simulasi atas viewport separuh
+        // siap). Data dah dilindungi dlm beginPreviewSceneSandbox(); ni utk UX sahaja.
+        btnTogglePreview.addEventListener('click', () => {
+            if (isRestoringProject) {
+                showPopupMessage('⏳ Scene is still loading — please wait until it finishes.', 2000);
+                return;
+            }
+            setPreviewMode(true);
+        });
         btnExitPreview.addEventListener('click', () => setPreviewMode(false));
 
         // FUNGSI FOKUS KAMERA

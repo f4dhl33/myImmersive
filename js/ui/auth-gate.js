@@ -41,7 +41,18 @@ export function createAuthGate({
         document.getElementById('project-name-label').innerText = name;
         updatePublicToggleButton();
 
-        await loadProjectIntoEditor(projectId);
+        const errorEl = document.getElementById('project-gate-error');
+        if (errorEl) errorEl.textContent = '';
+        try {
+            await loadProjectIntoEditor(projectId);
+        } catch (err) {
+            // Muatan gagal: JANGAN masuk editor. activeProjectId = null supaya tiada
+            // autosave / "My Projects" boleh menulis apa-apa ke projek ni (data asal selamat).
+            setActiveProjectId(null);
+            document.getElementById('project-name-label').innerText = '';
+            if (errorEl) errorEl.textContent = `⚠️ Failed to load "${name}" (${err.message || 'network error'}). Your project was NOT changed. Please check your connection and try again.`;
+            return;
+        }
 
         document.getElementById('auth-gate').style.display = 'none';
         document.getElementById('project-gate').style.display = 'none';

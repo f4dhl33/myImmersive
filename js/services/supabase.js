@@ -121,7 +121,9 @@ export async function loadProjectRow(projectId) {
         .select('*')
         .eq('id', projectId)
         .single();
-    if (error) { console.error(error); return null; }
+    // BALING ralat (bukan pulang null): pemanggil dulu anggap null = projek baharu kosong,
+    // lalu autosave menulis projek kosong ke atas data sebenar. Lihat loadProjectIntoEditor().
+    if (error) { console.error(error); throw new Error(error.message || 'Failed to load project.'); }
     return data;
 }
 
