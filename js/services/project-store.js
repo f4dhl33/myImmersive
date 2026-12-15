@@ -12,13 +12,14 @@ import { setupAnimationMixerFor as setupAnimationMixerForShared } from '../core/
 import { resolveAssetUrl, resolveAssetUrls } from './asset-url.js';
 import { escapeHtml } from '../core/html-escape.js';
 import { serializePlayZone, applyPlayZoneData } from '../core/play-zone.js';
+import { showProjectConflictDialog, closeProjectConflictDialog } from '../ui/conflict-dialog.js';
 
 export function createProjectStore({
     THREE, contentRoot,
     getScene, getRenderer, getPreviewCameraMarker, getCameraHelper, getPlayZoneMarker,
     getLoadedModelsList, getUploadedAudios,
     getBgColorPicker, getChkArAutoPlace, getShapeTextureLoader, getGltfLoader, getFbxLoader,
-    getActiveProjectId, getIsPreviewMode, getIsARSession,
+    getActiveProjectId, getActiveProjectName, getIsPreviewMode, getIsARSession,
     getIsRestoringProject, setIsRestoringProject,
     getActiveSceneId, setActiveSceneId,
     getSceneDataCache, setSceneDataCache,
@@ -172,15 +173,47 @@ export function createProjectStore({
             console.warn('[Save] Skipped: scene is still loading.');
             return;
         }
+        // Konflik belum diselesaikan pengguna: jangan cuba simpan lagi (dialog dah terbuka).
+        if (conflictPendingProjectId === activeProjectId) {
+            setSaveStatusText('⚠️ Not saved: project changed elsewhere');
+            return;
+        }
         const dataObj = serializeSceneForSave();
         try {
             await saveProjectRow(activeProjectId, dataObj);
             const now = new Date();
             setSaveStatusText('💾 Saved ' + now.toLocaleTimeString());
         } catch (err) {
+            if (err && err.code === 'PROJECT_CONFLICT') {
+                handleSaveConflict(activeProjectId);
+                return;
+            }
             console.error('Auto-save gagal:', err);
             setSaveStatusText('⚠️ Save failed!');
         }
+    }
+
+    // Projek dah disimpan dari komputer/tab lain sejak kita buka (lihat saveProjectRow
+    // dlm supabase.js). Hentikan autosave & biar pengguna pilih: muat versi terkini, atau
+    // tulis ganti dgn versi di sini. TIADA apa ditulis sehingga pengguna memilih.
+    let conflictPendingProjectId = null;
+    function handleSaveConflict(projectId) {
+        conflictPendingProjectId = projectId;
+        console.warn('[Save] Conflict: project was changed elsewhere — autosave paused.');
+        setSaveStatusText('⚠️ Not saved: project changed elsewhere');
+        showProjectConflictDialog({
+            projectName: getActiveProjectName ? getActiveProjectName() : '',
+            onReload: async () => {
+                await loadProjectIntoEditor(projectId);
+                conflictPendingProjectId = null;
+            },
+            onOverwrite: async () => {
+                if (getActiveProjectId() !== projectId) throw new Error('Another project is open now.');
+                await saveProjectRow(projectId, serializeSceneForSave(), { force: true });
+                conflictPendingProjectId = null;
+                setSaveStatusText('💾 Saved (overwritten) ' + new Date().toLocaleTimeString());
+            }
+        });
     }
 
     // Dikongsi dgn view.html — lihat js/core/model-utils.js.
@@ -446,6 +479,8 @@ export function createProjectStore({
             // belum disentuh di titik ni — pemanggil (openProjectById) kekalkan skrin projek.
             const row = await loadProjectRow(projectId);
             const data = row ? row.data : null;
+            // Versi terkini baru dibaca → konflik lama (jika ada) utk projek ni selesai.
+            if (conflictPendingProjectId === projectId) conflictPendingProjectId = null;
 
             clearViewportObjects();
             myGen = sceneLoadGen;

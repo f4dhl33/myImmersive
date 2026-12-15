@@ -1152,8 +1152,11 @@
             uploadAssetToStorage, deleteAllUserStorageFiles,
             fetchMyProjects, createProjectRow, loadProjectRow, saveProjectRow,
             deleteProjectRow, renameProjectRow, togglePublicRow, deleteAllUserProjects,
-            getSupabaseClient
+            getSupabaseClient,
+            getFreshUser, setActiveSessionMeta, signOutOtherSessions, signOutLocal
         } from './js/services/supabase.js';
+        import { createSessionGuard } from './js/core/session-guard.js';
+        import { closeProjectConflictDialog } from './js/ui/conflict-dialog.js';
         import { resolveAssetUrl, setAssetUrlClient } from './js/services/asset-url.js';
         // Bucket aset PRIVAT — resolver tandatangan URL guna klien yg DAH log masuk ni
         // (fail projek persendirian hanya boleh ditandatangan pemiliknya).
@@ -2004,6 +2007,7 @@
             getGltfLoader: () => gltfLoader,
             getFbxLoader: () => fbxLoader,
             getActiveProjectId: () => activeProjectId,
+            getActiveProjectName: () => activeProjectName,
             getIsPreviewMode: () => isPreviewMode,
             getIsARSession: () => isARSession,
             getIsRestoringProject: () => isRestoringProject,
@@ -2153,6 +2157,11 @@
                 } else {
                     const result = await signInUser(email, password);
                     currentUser = result.user;
+                    // Satu sesi aktif sahaja — amaran kalau akaun masih dibuka di tempat lain.
+                    if (!(await sessionGuard.claim())) {
+                        showSessionCancelledMessage();
+                        return;
+                    }
                     showProjectGate();
                 }
             } catch (err) {
@@ -2185,6 +2194,7 @@
         });
 
         document.getElementById('btn-gate-sign-out').addEventListener('click', async () => {
+            await sessionGuard.release();
             await signOutUser();
             currentUser = null;
             activeProjectId = null;
@@ -2257,6 +2267,7 @@
                 statusEl.textContent = 'All data deleted. Signing out...';
 
                 setTimeout(async () => {
+                    await sessionGuard.release();
                     await signOutUser();
                     currentUser = null;
                     activeProjectId = null;
@@ -2359,8 +2370,52 @@
             }
         });
 
+        // ---- SATU SESI AKTIF (js/core/session-guard.js) ----
+        // Akaun dibuka di komputer/tab lain & pengguna sahkan di sana → tempat INI dikunci:
+        // activeProjectId dikosongkan DULU (semua simpanan terus jadi no-op), keluar VR/
+        // Pratonton, kemudian papar skrin log masuk dgn sebabnya.
+        function handleSessionKicked(reason) {
+            activeProjectId = null;
+            closeProjectConflictDialog();
+            try {
+                const xrSession = renderer.xr.getSession && renderer.xr.getSession();
+                if (xrSession) xrSession.end().catch(() => {});
+            } catch (e) { /* abaikan */ }
+            if (isPreviewMode) setPreviewMode(false);
+            currentUser = null;
+            document.getElementById('account-settings-modal').style.display = 'none';
+            document.getElementById('share-modal').style.display = 'none';
+            showAuthGate();
+            setAuthMode('signin');
+            authErrorEl.style.color = '#d9534f';
+            // 'revoked' = sesi ni dibatalkan di pelayan — hampir selalu sebab akaun dibuka
+            // di tempat lain (signOut scope 'others'), jadi mesej sama.
+            authErrorEl.textContent = '🔒 You were signed out because this account was opened on another computer or browser tab. Sign in again to continue here (the other one will then be signed out).';
+        }
+
+        function showSessionCancelledMessage() {
+            currentUser = null;
+            showAuthGate();
+            setAuthMode('signin');
+            authErrorEl.style.color = '#ffcc00';
+            authErrorEl.textContent = 'Not signed in here — this account stays open on the other computer or tab.';
+        }
+
+        const sessionGuard = createSessionGuard({
+            getFreshUser, setActiveSessionMeta, signOutOtherSessions, signOutLocal,
+            onKicked: handleSessionKicked
+        });
+
         onAuthStateChange((event, session) => {
             currentUser = session ? session.user : null;
+
+            // Sesi tamat/dibatalkan semasa editor aktif (cth. komputer lain batalkan semua
+            // sesi lain) — kunci tempat ni sama spt diambil alih.
+            if (event === 'SIGNED_OUT' && sessionGuard.isActive()) {
+                sessionGuard.stop();
+                handleSessionKicked('revoked');
+                return;
+            }
 
             if (event === 'PASSWORD_RECOVERY') {
                 showAuthGate();
@@ -2379,6 +2434,10 @@
             currentUser = session ? session.user : null;
 
             if (currentUser) {
+                if (!(await sessionGuard.claim())) {
+                    showSessionCancelledMessage();
+                    return;
+                }
                 showProjectGate();
             } else {
                 showAuthGate();

@@ -32,6 +32,32 @@ export async function signOutUser() {
     await supabaseClient.auth.signOut();
 }
 
+// ---- SATU SESI AKTIF (js/core/session-guard.js) ----
+// getUser() (BUKAN getSession) — panggil pelayan, jadi user_metadata sentiasa terkini
+// dan sesi yg dah dibatalkan dari komputer lain dikesan (ralat 401/403).
+export async function getFreshUser() {
+    const { data, error } = await supabaseClient.auth.getUser();
+    if (error) throw error;
+    return data.user;
+}
+
+export async function setActiveSessionMeta(meta) {
+    const { error } = await supabaseClient.auth.updateUser({ data: { active_session: meta } });
+    if (error) throw error;
+}
+
+// Batalkan SEMUA sesi lain akaun ni (komputer lain) — sesi semasa kekal.
+export async function signOutOtherSessions() {
+    const { error } = await supabaseClient.auth.signOut({ scope: 'others' });
+    if (error) throw error;
+}
+
+// Log keluar sesi INI sahaja (signOut() lalai = 'global', akan turut log keluar
+// komputer baharu yg baru ambil alih).
+export async function signOutLocal() {
+    await supabaseClient.auth.signOut({ scope: 'local' });
+}
+
 export function onAuthStateChange(callback) {
     return supabaseClient.auth.onAuthStateChange(callback);
 }
@@ -95,6 +121,24 @@ export async function deleteAllUserStorageFiles(userId) {
 }
 
 // ---- PROJEK (Firestore-setara: jadual `projects` di Supabase) ----
+// KAWALAN KONFLIK (2026-12-14): projek dibuka di 2 komputer/tab serentak = simpanan
+// terakhir menulis ganti SELURUH projek tanpa amaran. Kini setiap simpanan bersyarat
+// pada updated_at yg terakhir kita baca/tulis; kalau baris dah diubah di tempat lain,
+// tiada baris dikemas kini → ProjectConflictError (pemanggil tanya pengguna).
+const knownUpdatedAt = new Map(); // projectId -> updated_at terakhir yg kita tahu
+
+export class ProjectConflictError extends Error {
+    constructor() {
+        super('This project was changed on another computer or browser tab.');
+        this.code = 'PROJECT_CONFLICT';
+    }
+}
+
+function rememberUpdatedAt(projectId, rows) {
+    const row = Array.isArray(rows) ? rows[0] : rows;
+    if (row && row.updated_at) knownUpdatedAt.set(projectId, row.updated_at);
+}
+
 export async function fetchMyProjects(ownerId) {
     const { data, error } = await supabaseClient
         .from('projects')
@@ -112,6 +156,7 @@ export async function createProjectRow(ownerId, name) {
         .select()
         .single();
     if (error) throw error;
+    rememberUpdatedAt(data.id, data);
     return data;
 }
 
@@ -124,30 +169,54 @@ export async function loadProjectRow(projectId) {
     // BALING ralat (bukan pulang null): pemanggil dulu anggap null = projek baharu kosong,
     // lalu autosave menulis projek kosong ke atas data sebenar. Lihat loadProjectIntoEditor().
     if (error) { console.error(error); throw new Error(error.message || 'Failed to load project.'); }
+    rememberUpdatedAt(projectId, data);
     return data;
 }
 
-export async function saveProjectRow(projectId, dataObj) {
-    const { error } = await supabaseClient
+// force = true: tulis ganti walaupun projek dah diubah di tempat lain (pengguna pilih
+// "Overwrite with my version"). updated_at turut dihantar supaya semakan tetap berfungsi
+// walaupun pencetus set_updated_at tiada dlm DB (kalau ada, pencetus menimpanya).
+export async function saveProjectRow(projectId, dataObj, { force = false } = {}) {
+    let query = supabaseClient
         .from('projects')
-        .update({ data: dataObj })
+        .update({ data: dataObj, updated_at: new Date().toISOString() })
         .eq('id', projectId);
+    const known = knownUpdatedAt.get(projectId);
+    if (known && !force) query = query.eq('updated_at', known);
+    const { data, error } = await query.select('updated_at');
     if (error) throw error;
+    if (!data || data.length === 0) throw new ProjectConflictError();
+    rememberUpdatedAt(projectId, data);
 }
 
 export async function deleteProjectRow(projectId) {
     const { error } = await supabaseClient.from('projects').delete().eq('id', projectId);
     if (error) throw error;
+    knownUpdatedAt.delete(projectId);
+}
+
+// Nama / status awam: pencetus turut ubah updated_at. Kalau kita masih ada versi terkini,
+// ingat updated_at baharu (elak konflik palsu pd simpanan seterusnya). Kalau projek dah
+// diubah di tempat lain, tetap kemas kini TAPI jangan majukan updated_at yg kita tahu —
+// simpanan `data` seterusnya mesti masih dikesan sbg konflik.
+async function updateProjectMeta(projectId, patch) {
+    const known = knownUpdatedAt.get(projectId);
+    if (known) {
+        const { data, error } = await supabaseClient.from('projects').update(patch)
+            .eq('id', projectId).eq('updated_at', known).select('updated_at');
+        if (error) throw error;
+        if (data && data.length) { rememberUpdatedAt(projectId, data); return; }
+    }
+    const { error } = await supabaseClient.from('projects').update(patch).eq('id', projectId);
+    if (error) throw error;
 }
 
 export async function renameProjectRow(projectId, newName) {
-    const { error } = await supabaseClient.from('projects').update({ name: newName }).eq('id', projectId);
-    if (error) throw error;
+    await updateProjectMeta(projectId, { name: newName });
 }
 
 export async function togglePublicRow(projectId, isPublic) {
-    const { error } = await supabaseClient.from('projects').update({ is_public: isPublic }).eq('id', projectId);
-    if (error) throw error;
+    await updateProjectMeta(projectId, { is_public: isPublic });
 }
 
 export async function deleteAllUserProjects(ownerId) {
